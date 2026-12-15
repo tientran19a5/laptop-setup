@@ -11,6 +11,7 @@ pub enum InstallerKind {
 pub struct AppSpec {
     pub id: &'static str,
     pub name: &'static str,
+    pub icon_svg: &'static str,
     pub publisher: &'static str,
     pub category: &'static str,
     pub category_en: &'static str,
@@ -35,6 +36,7 @@ pub const APPS: &[AppSpec] = &[
     AppSpec {
         id: "vscode",
         name: "Visual Studio Code",
+        icon_svg: include_str!("../assets/icons/vscode.svg"),
         publisher: "Microsoft",
         category: "Trình soạn thảo mã nguồn",
         category_en: "Code editor",
@@ -79,6 +81,7 @@ pub const APPS: &[AppSpec] = &[
     AppSpec {
         id: "anki",
         name: "Anki",
+        icon_svg: include_str!("../assets/icons/anki.svg"),
         publisher: "Ankitects",
         category: "Học tập & Ghi nhớ (Flashcard)",
         category_en: "Learning & memorization (flashcards)",

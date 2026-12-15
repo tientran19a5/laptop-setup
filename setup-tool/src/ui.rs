@@ -69,6 +69,7 @@ enum IpcCommand {
 struct AppCardPayload<'a> {
     app_id: &'a str,
     name: &'a str,
+    icon_svg: &'a str,
     category: &'a str,
     category_en: &'a str,
     winget_id: &'a str,
@@ -305,6 +306,7 @@ impl AppController {
             app_cards.push(AppCardPayload {
                 app_id: item.spec.id,
                 name: item.spec.name,
+                icon_svg: item.spec.icon_svg,
                 category: item.spec.category,
                 category_en: item.spec.category_en,
                 winget_id: item.spec.winget_id,
