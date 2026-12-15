@@ -4,20 +4,38 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const REMOTE_CARGO_TOML_API: &str =
-    "https://api.github.com/repos/tientran19a5/laptop/contents/setup-tool/Cargo.toml?ref=main";
-const REMOTE_CARGO_TOML_RAW: &str =
-    "https://raw.githubusercontent.com/tientran19a5/laptop/main/setup-tool/Cargo.toml";
-const REMOTE_EXE_CONTENTS_API: &str =
-    "https://api.github.com/repos/tientran19a5/laptop/contents/release/laptop-setup.exe?ref=main";
-const REMOTE_EXE_FALLBACK_URLS: &[&str] = &[
-    "https://github.com/tientran19a5/laptop/raw/main/release/laptop-setup.exe",
-    "https://raw.githubusercontent.com/tientran19a5/laptop/main/release/laptop-setup.exe",
+const GIT_INFO_REFS_URLS: &[&str] = &[
+    "https://github.com/tientran19a5/laptop-setup/info/refs?service=git-upload-pack",
+    "https://github.com/tientran19a5/laptop/info/refs?service=git-upload-pack",
 ];
+
+const REPO_SLUGS: &[&str] = &["tientran19a5/laptop-setup", "tientran19a5/laptop"];
+
+static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
+
+struct CheckCache {
+    last_checked_at: Option<Instant>,
+    last_evaluated_commit: Option<String>,
+    detected_commit: Option<String>,
+}
+
+fn cache() -> &'static Mutex<CheckCache> {
+    static CACHE: OnceLock<Mutex<CheckCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(CheckCache {
+            last_checked_at: None,
+            last_evaluated_commit: None,
+            detected_commit: None,
+        })
+    })
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct SelfUpdateState {
@@ -94,6 +112,24 @@ pub fn parse_semver(v: &str) -> Option<(u32, u32, u32)> {
         .parse()
         .ok()?;
     Some((major, minor, patch))
+}
+
+/// Extracts the 40-char commit SHA of `refs/heads/main` from a Git smart-HTTP `info/refs` response.
+pub fn extract_main_head_sha(refs_text: &str) -> Option<String> {
+    for line in refs_text.lines() {
+        let trimmed = line.trim();
+        if let Some(before_ref) = trimmed.strip_suffix("refs/heads/main") {
+            let token = before_ref.trim();
+            // Pkt-line starts with a 4-hex-char length prefix (e.g. `003d<40-char-sha>`).
+            if token.len() >= 40 {
+                let candidate = &token[token.len() - 40..];
+                if candidate.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Some(candidate.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Pure-Rust Git blob SHA-1 (`SHA1("blob <len>\0" + data)`), matching GitHub's Contents API `sha`.
@@ -226,25 +262,19 @@ impl Sha1 {
     }
 }
 
-fn fetch_text_with_curl(url: &str, accept_raw: bool) -> Option<String> {
-    let mut args = vec![
-        "-sL",
-        "--fail",
-        "--connect-timeout",
-        "8",
-        "-H",
-        "User-Agent: laptop-setup-updater",
-        "-H",
-        "Cache-Control: no-cache",
-    ];
-    if accept_raw {
-        args.push("-H");
-        args.push("Accept: application/vnd.github.raw");
-    }
-    args.push(url);
-
+fn fetch_text_with_curl(url: &str) -> Option<String> {
     let out = Command::new("curl.exe")
-        .args(&args)
+        .args([
+            "-sL",
+            "--fail",
+            "--connect-timeout",
+            "8",
+            "-H",
+            "User-Agent: laptop-setup-updater",
+            "-H",
+            "Cache-Control: no-cache",
+            url,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
@@ -255,44 +285,136 @@ fn fetch_text_with_curl(url: &str, accept_raw: bool) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-pub fn check_self_update_async(bus: EventBus) {
+fn fetch_live_main_commit_sha() -> Option<String> {
+    for &url in GIT_INFO_REFS_URLS {
+        if let Some(body) = fetch_text_with_curl(url) {
+            if let Some(sha) = extract_main_head_sha(&body) {
+                return Some(sha);
+            }
+        }
+    }
+    None
+}
+
+/// Starts a lightweight background watcher that polls Git `refs/heads/main` (~180 bytes, zero API rate limit)
+/// every 30 seconds so already-open windows display new updates automatically without clicking Rescan.
+pub fn start_background_update_watcher(bus: EventBus) {
+    if WATCHER_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     std::thread::spawn(move || {
-        let local_sem = parse_semver(APP_VERSION).unwrap_or((0, 0, 0));
+        loop {
+            std::thread::sleep(Duration::from_secs(30));
+            check_self_update_Internal(&bus, false);
+        }
+    });
+}
 
-        // 1. Check live Cargo.toml version via GitHub Contents API (0s CDN lag), fallback to raw CDN
-        let remote_ver = fetch_text_with_curl(REMOTE_CARGO_TOML_API, true)
-            .or_else(|| fetch_text_with_curl(REMOTE_CARGO_TOML_RAW, false))
-            .and_then(|txt| parse_cargo_toml_version(&txt));
+/// Triggers an asynchronous self-update check (`force = true` bypasses the commit-cache & cooldown, used on Rescan).
+pub fn check_self_update_async(bus: EventBus, force: bool) {
+    std::thread::spawn(move || {
+        check_self_update_Internal(&bus, force);
+    });
+}
 
-        if let Some(ref r_ver) = remote_ver {
-            if let Some(r_sem) = parse_semver(r_ver) {
-                if r_sem > local_sem {
-                    bus.push(WorkerEvent::Log(crate::tr!(
-                        "✨ Phát hiện bản cập nhật Laptop Setup mới trên GitHub: v{} (hiện tại: v{})",
-                        "✨ A new Laptop Setup version is available on GitHub: v{} (current: v{})",
-                        r_ver, APP_VERSION
-                    )));
-                    bus.push(WorkerEvent::SelfUpdateAvailable {
-                        remote_version: format!("v{}", r_ver),
-                    });
-                    return;
-                }
-                if local_sem > r_sem {
+#[allow(non_snake_case)]
+fn check_self_update_Internal(bus: &EventBus, force: bool) {
+    if !force {
+        if let Ok(guard) = cache().lock() {
+            if let Some(prev) = guard.last_checked_at {
+                if prev.elapsed() < Duration::from_secs(10) {
                     return;
                 }
             }
         }
+    }
 
-        // 2. Same semver: compare exact Git blob SHA-1 of release/laptop-setup.exe
-        let Ok(cur_exe) = std::env::current_exe() else {
-            return;
-        };
-        let Ok(local_bytes) = fs::read(&cur_exe) else {
-            return;
-        };
-        let local_sha = git_blob_sha1_hex(&local_bytes);
+    if CHECK_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            CHECK_IN_FLIGHT.store(false, Ordering::SeqCst);
+        }
+    }
+    let _reset = ResetGuard;
 
-        if let Some(api_json) = fetch_text_with_curl(REMOTE_EXE_CONTENTS_API, false) {
+    if let Ok(mut guard) = cache().lock() {
+        guard.last_checked_at = Some(Instant::now());
+    }
+
+    // Step 1: Query real-time Git smart-HTTP ref (~180 bytes, 0s CDN cache lag, 0 REST API quota)
+    let head_sha = fetch_live_main_commit_sha();
+
+    if !force {
+        if let (Some(ref sha), Ok(guard)) = (&head_sha, cache().lock()) {
+            if guard.last_evaluated_commit.as_deref() == Some(sha.as_str()) {
+                return;
+            }
+        }
+    }
+
+    let git_ref = head_sha.as_deref().unwrap_or("main");
+    let local_sem = parse_semver(APP_VERSION).unwrap_or((0, 0, 0));
+
+    // Step 2: Fetch Cargo.toml at immutable commit SHA (0s CDN lag, 0 REST API quota)
+    let mut remote_ver = None;
+    for &slug in REPO_SLUGS {
+        let url = format!(
+            "https://raw.githubusercontent.com/{}/{}/setup-tool/Cargo.toml",
+            slug, git_ref
+        );
+        if let Some(txt) = fetch_text_with_curl(&url) {
+            if let Some(ver) = parse_cargo_toml_version(&txt) {
+                remote_ver = Some(ver);
+                break;
+            }
+        }
+    }
+
+    if let Some(ref sha) = head_sha {
+        if let Ok(mut guard) = cache().lock() {
+            guard.last_evaluated_commit = Some(sha.clone());
+            guard.detected_commit = Some(sha.clone());
+        }
+    }
+
+    if let Some(ref r_ver) = remote_ver {
+        if let Some(r_sem) = parse_semver(r_ver) {
+            if r_sem > local_sem {
+                bus.push(WorkerEvent::Log(crate::tr!(
+                    "✨ Phát hiện bản cập nhật Laptop Setup mới trên GitHub: v{} (hiện tại: v{})",
+                    "✨ A new Laptop Setup version is available on GitHub: v{} (current: v{})",
+                    r_ver,
+                    APP_VERSION
+                )));
+                bus.push(WorkerEvent::SelfUpdateAvailable {
+                    remote_version: format!("v{}", r_ver),
+                });
+                return;
+            }
+            if local_sem > r_sem {
+                return;
+            }
+        }
+    }
+
+    // Step 3: Same semver — compare exact Git blob SHA-1 once per new commit
+    let Ok(cur_exe) = std::env::current_exe() else {
+        return;
+    };
+    let Ok(local_bytes) = fs::read(&cur_exe) else {
+        return;
+    };
+    let local_sha = git_blob_sha1_hex(&local_bytes);
+
+    for &slug in REPO_SLUGS {
+        let api_url = format!(
+            "https://api.github.com/repos/{}/contents/release/laptop-setup.exe?ref={}",
+            slug, git_ref
+        );
+        if let Some(api_json) = fetch_text_with_curl(&api_url) {
             if let Some(remote_sha) = extract_json_string_field(&api_json, "sha") {
                 if remote_sha.len() == 40 && !remote_sha.eq_ignore_ascii_case(&local_sha) {
                     let label = remote_ver
@@ -307,9 +429,10 @@ pub fn check_self_update_async(bus: EventBus) {
                         remote_version: label,
                     });
                 }
+                break;
             }
         }
-    });
+    }
 }
 
 pub fn is_valid_pe_executable(path: &Path) -> bool {
@@ -342,42 +465,47 @@ pub fn perform_self_update_async(bus: EventBus) {
             "▶ Downloading the latest Laptop Setup from GitHub..."
         )));
 
+        let git_ref = fetch_live_main_commit_sha()
+            .or_else(|| cache().lock().ok().and_then(|g| g.detected_commit.clone()))
+            .unwrap_or_else(|| "main".to_string());
+
         let new_str = new_exe.to_string_lossy().to_string();
         let mut downloaded = false;
 
-        // Try live GitHub Contents API raw stream first (0s CDN lag), then fallback raw URLs
-        let mut attempts: Vec<(&str, bool)> = vec![(REMOTE_EXE_CONTENTS_API, true)];
-        for &u in REMOTE_EXE_FALLBACK_URLS {
-            attempts.push((u, false));
+        // Download using immutable commit SHA first (0s CDN cache lag, 0 API rate limit), then branch raw fallback
+        let mut candidate_urls: Vec<String> = Vec::new();
+        for &slug in REPO_SLUGS {
+            candidate_urls.push(format!(
+                "https://raw.githubusercontent.com/{}/{}/release/laptop-setup.exe",
+                slug, git_ref
+            ));
+            candidate_urls.push(format!(
+                "https://github.com/{}/raw/{}/release/laptop-setup.exe",
+                slug, git_ref
+            ));
         }
 
-        for (url, use_api_raw) in attempts {
-            let mut args = vec![
-                "-L",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--retry",
-                "3",
-                "--retry-delay",
-                "1",
-                "--connect-timeout",
-                "15",
-                "-H",
-                "User-Agent: laptop-setup-updater",
-                "-H",
-                "Cache-Control: no-cache",
-            ];
-            if use_api_raw {
-                args.push("-H");
-                args.push("Accept: application/vnd.github.raw");
-            }
-            args.push("-o");
-            args.push(&new_str);
-            args.push(url);
-
+        for url in &candidate_urls {
             let ok = Command::new("curl.exe")
-                .args(&args)
+                .args([
+                    "-L",
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--retry",
+                    "3",
+                    "--retry-delay",
+                    "1",
+                    "--connect-timeout",
+                    "15",
+                    "-H",
+                    "User-Agent: laptop-setup-updater",
+                    "-H",
+                    "Cache-Control: no-cache",
+                    "-o",
+                    &new_str,
+                    url,
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status()
                 .map(|s| s.success())
@@ -404,17 +532,24 @@ pub fn perform_self_update_async(bus: EventBus) {
         let _ = fs::remove_file(&old_exe);
         if let Err(e) = fs::rename(&cur_exe, &old_exe) {
             let _ = fs::remove_file(&new_exe);
-            let msg = crate::tr!("Không thể tráo file đang chạy: {}", "Could not replace the running file: {}", e);
+            let msg = crate::tr!(
+                "Không thể tráo file đang chạy: {}",
+                "Could not replace the running file: {}",
+                e
+            );
             bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
             bus.push(WorkerEvent::SelfUpdateFailed(msg));
             return;
         }
 
         if let Err(e) = fs::rename(&new_exe, &cur_exe) {
-            // Rollback immediately so user never loses their executable
             let _ = fs::rename(&old_exe, &cur_exe);
             let _ = fs::remove_file(&new_exe);
-            let msg = crate::tr!("Không thể ghi file mới: {}", "Could not write the new file: {}", e);
+            let msg = crate::tr!(
+                "Không thể ghi file mới: {}",
+                "Could not write the new file: {}",
+                e
+            );
             bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
             bus.push(WorkerEvent::SelfUpdateFailed(msg));
             return;
@@ -437,12 +572,10 @@ mod tests {
 
     #[test]
     fn test_git_blob_sha1_matches_git_hash_object() {
-        // `printf "hello world" | git hash-object --stdin` == 95d09f2b10159347eece71399a7e2e907ea3df4f
         assert_eq!(
             git_blob_sha1_hex(b"hello world"),
             "95d09f2b10159347eece71399a7e2e907ea3df4f"
         );
-        // Multi-block (>64 bytes) check
         let long = vec![b'a'; 200];
         let h = git_blob_sha1_hex(&long);
         assert_eq!(h.len(), 40);
@@ -453,11 +586,20 @@ mod tests {
         let sample = r#"
 [package]
 name = "laptop-setup"
-version = "0.3.0"
+version = "0.3.4"
 edition = "2021"
 "#;
-        assert_eq!(parse_cargo_toml_version(sample), Some("0.3.0".to_string()));
-        assert!(parse_semver("0.3.0") > parse_semver("0.2.0"));
+        assert_eq!(parse_cargo_toml_version(sample), Some("0.3.4".to_string()));
+        assert!(parse_semver("0.3.4") > parse_semver("0.3.3"));
         assert_eq!(parse_semver("v1.2.3"), Some((1, 2, 3)));
+    }
+
+    #[test]
+    fn test_extract_main_head_sha() {
+        let pkt = "001e# service=git-upload-pack\n000001598c3533cccf693f1b984f23c1cc85c36d94189c8a HEAD\n003d8c3533cccf693f1b984f23c1cc85c36d94189c8a refs/heads/main\n0000";
+        assert_eq!(
+            extract_main_head_sha(pkt),
+            Some("8c3533cccf693f1b984f23c1cc85c36d94189c8a".to_string())
+        );
     }
 }

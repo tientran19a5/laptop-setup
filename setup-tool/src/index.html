@@ -33,7 +33,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.3.3</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.3.4</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -240,7 +240,7 @@
   const expandedIds = new Set();
   const focusedInputs = new Set();
   const initializedInputs = new Set();
-  let updateDismissed = false;
+  let dismissedVersion = null;
   let lastLogCount = 0;
   const splashStart = performance.now();
   let splashDone = false;
@@ -440,10 +440,11 @@
     }
 
     const upBanner = document.getElementById('update-banner');
-    if (s.update_available && !updateDismissed) {
+    const remoteVer = s.update_remote_version || '';
+    if (s.update_available && dismissedVersion !== remoteVer) {
       upBanner.classList.add('visible');
       document.getElementById('update-msg').textContent =
-        T('updateMsg', { cur: s.app_version || '', remote: s.update_remote_version || '' });
+        T('updateMsg', { cur: s.app_version || '', remote: remoteVer });
       document.getElementById('update-err').textContent = s.update_error ? `— ${s.update_error}` : '';
       const upBtn = document.getElementById('btn-self-update');
       upBtn.disabled = !!s.update_in_progress;
@@ -661,12 +662,12 @@
   document.getElementById('btn-self-update').addEventListener('click', () => send({ cmd: 'self_update' }));
 
   document.getElementById('btn-dismiss-update').addEventListener('click', () => {
-    updateDismissed = true;
+    dismissedVersion = latestState.update_remote_version || '__dismissed__';
     renderAll();
   });
 
   document.getElementById('btn-refresh').addEventListener('click', () => {
-    updateDismissed = false;
+    dismissedVersion = null;
     send({ cmd: 'refresh_all', custom_dirs: gatherCustomDirs() });
   });
 

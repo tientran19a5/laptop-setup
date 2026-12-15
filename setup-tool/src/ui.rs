@@ -4,7 +4,8 @@ use crate::installer::{
     bootstrap_webview2, install_app_async, scan_all_async, EventBus, WorkerEvent,
 };
 use crate::updater::{
-    check_self_update_async, perform_self_update_async, SelfUpdateState, APP_VERSION,
+    check_self_update_async, perform_self_update_async, start_background_update_watcher,
+    SelfUpdateState, APP_VERSION,
 };
 use crate::win32::{
     ask_install_webview2, browse_for_folder, copy_to_clipboard, is_webview2_installed,
@@ -177,7 +178,7 @@ impl AppController {
             scan_all_async(targets, self.bus.clone());
         }
         if !self.self_update.updating {
-            check_self_update_async(self.bus.clone());
+            check_self_update_async(self.bus.clone(), true);
         }
     }
 
@@ -486,7 +487,16 @@ pub fn run_gui() {
 
         match event {
             Event::NewEvents(StartCause::Init) => {
+                start_background_update_watcher(controller.bus.clone());
                 controller.trigger_scan_all();
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(true),
+                ..
+            } => {
+                if !controller.self_update.updating && !controller.self_update.available {
+                    check_self_update_async(controller.bus.clone(), false);
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
