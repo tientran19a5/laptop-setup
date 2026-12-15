@@ -1,43 +1,49 @@
-# Laptop Setup — Công cụ kiểm tra & cài đặt phần mềm Windows
+# Laptop Setup
 
-Công cụ nhỏ gọn (1 file `.exe` độc lập, không cần cài đặt thêm môi trường) giúp kiểm tra nhanh các phần mềm đã cài trên máy sau khi cài lại Windows và tự động tải/cài đặt chỉ với 1 nút bấm.
+Standalone Windows utility (`~716 KB` single `.exe`) for inspecting installed software and running unattended setups on a fresh Windows installation, alongside personal workstation dotfiles.
 
-## ⬇ Tải nhanh cho máy mới cài lại Windows
+## Download
 
-👉 **[Tải ngay `laptop-setup.exe`](../../raw/main/release/laptop-setup.exe)**
+**[Download `laptop-setup.exe`](../../raw/main/release/laptop-setup.exe)**
 
-Tải file về máy và mở trực tiếp là dùng được ngay.
+Download and run directly on Windows 10/11. No external runtime or installer required (if Edge WebView2 is missing on a stripped Windows 10 image, the binary offers an automatic bootstrapper prompt).
 
----
+## Features
 
-## ✨ Danh mục phần mềm & Tính năng hiện tại
+- **Sub-20ms Multi-Layer Detection**: Verifies real binaries on disk across Windows Uninstall Registry (`HKCU`/`HKLM`, 64-bit & 32-bit views), custom/standard installation directories (`C:\Installers`, `C:\Resources\Applications`, `%LOCALAPPDATA%\Programs`, `%ProgramFiles%`), and live Registry `PATH`. Extracts exact versions directly from `package.json` or PE `VS_FIXEDFILEINFO` (`version.dll`) without spawning target apps.
+- **High-Density Dashboard**: Compact expandable list built for 20+ applications, with instant search (`/` or `Ctrl+F`), status filters (`All`, `Missing`, `Installed`), a global base directory setter, and a collapsible activity log.
+- **Sequential Batch Installation**: Multi-select checkboxes queue selected applications one-by-one to prevent `msiexec` and `winget` lock collisions.
+- **Resilient Silent Installers**: Pins `winget` to `--source winget --force` to avoid `msstore` correlation failures, and automatically falls back to official vendor/GitHub mirrors with retry logic and live MB/percentage progress.
+- **In-Place Self-Update**: Compares both `Cargo.toml` semver and the exact Git blob SHA-1 against `main` on GitHub, offering a 1-click atomic binary swap and automatic relaunch when a newer build is pushed.
+- **Headless CLI Mode**: Pass `--check` to output current detection results as JSON.
 
-Hỗ trợ kiểm tra & cài đặt tự động nhiều phần mềm trên cùng một giao diện (hiện tích hợp sẵn **Visual Studio Code** và **Anki**):
+## Supported Applications
 
-- **Nhận diện tức thì (< 20ms)**: Tự động quét qua **Windows Registry**, **Thư mục cài đặt** (`C:\Resources\Applications\...`, `%LOCALAPPDATA%\Programs\...`, `%ProgramFiles%\...`) và **biến môi trường `PATH`**, đồng thời đọc trực tiếp thông tin phiên bản từ `package.json` hoặc PE Version Info (`version.dll`).
-- **Tùy chỉnh thư mục cài đặt riêng từng app**: Mặc định điền sẵn `C:\Resources\Applications\Microsoft VS Code` và `C:\Resources\Applications\Anki`, hỗ trợ nút **Chọn...** hoặc **Mặc định**.
-- **Cài đặt tự động không cần bấm Next (Silent Install)**:
-  - **Visual Studio Code (Inno Setup)**: Tự động bật **Add to PATH** và menu chuột phải **Open with Code**.
-  - **Anki (WiX MSI)**: Tự động cài ngầm qua `winget --location` hoặc tải bản `.msi` phát hành mới nhất từ GitHub `ankitects/anki` và chạy `msiexec /qn INSTALLFOLDER=...`.
-- **Tự động phát hiện bản mới & Cập nhật 1-click**: Khi mở bản `.exe` cũ trên máy, công cụ tự đối chiếu phiên bản & mã băm (`Git blob SHA-1`) với nhánh `main` trên GitHub; nếu có bản mới sẽ hiện thanh thông báo **`Cập nhật & mở lại ngay`** để tự tải, tráo trực tiếp file `.exe` đang chạy và tự khởi động lại sang bản mới.
-- **Chế độ dòng lệnh (`--check`)**: Chạy `laptop-setup.exe --check` để xuất JSON trạng thái toàn bộ danh mục phần mềm.
+| Application | Winget ID | Installer Type | Silent Configuration |
+| :--- | :--- | :--- | :--- |
+| **Visual Studio Code** | `Microsoft.VisualStudioCode` | Inno Setup (`.exe`) | Custom `/DIR`, `PATH` registration, `Open with Code` context menus |
+| **Anki** | `Anki.Anki` | WiX (`.msi`) | Custom `INSTALLFOLDER`, latest `-win-x64.msi` GitHub release fallback |
 
----
-
-## 📁 Cấu trúc thư mục trong repo
-
-- `release/laptop-setup.exe` — File thực thi đóng gói sẵn để tải trực tiếp từ GitHub.
-- `setup-tool/` — Mã nguồn Rust (Win32 API thuần, không phụ thuộc thư viện ngoài).
-- `settings.json`, `custom.css` — Cấu hình cá nhân cho Visual Studio Code.
-
----
-
-## 🛠 Mở rộng thêm ứng dụng mới
-
-1. Mở `setup-tool/src/catalog.rs` và thêm một mục `AppSpec` mới vào mảng `APPS`.
-2. Biên dịch lại bản release:
+## CLI Usage
 
 ```powershell
+.\release\laptop-setup.exe --check
+```
+
+## Repository Structure
+
+- `release/laptop-setup.exe` — Prebuilt standalone release binary.
+- `setup-tool/` — Rust source (`tao` + `wry` WebView2 frontend, Win32 FFI detection/self-update backend).
+- `settings.json`, `custom.css` — Personal Visual Studio Code configuration and styling.
+
+## Adding Applications & Building
+
+1. Add a new `AppSpec` entry to `APPS` in `setup-tool/src/catalog.rs`.
+2. Bump `version` in `setup-tool/Cargo.toml` if publishing a new release.
+3. Run tests and build the optimized binary:
+
+```powershell
+cargo test --manifest-path setup-tool/Cargo.toml
 cargo build --release --manifest-path setup-tool/Cargo.toml
 Copy-Item setup-tool\target\release\laptop-setup.exe release\laptop-setup.exe -Force
 ```
