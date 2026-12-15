@@ -6,6 +6,20 @@
 <style>/*__THEME_CSS__*/</style>
 </head>
 <body>
+  <div class="splash" id="splash" role="status" aria-live="polite">
+    <div class="splash-mark" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+        <path d="M8 21h8"></path>
+        <path d="M12 17v4"></path>
+        <path d="m9 10 2 2 4-4"></path>
+      </svg>
+    </div>
+    <div class="splash-title">Laptop Setup</div>
+    <div class="splash-bar"></div>
+    <div class="splash-status" id="splash-status">Đang quét hệ thống...</div>
+  </div>
+
   <div class="app-shell">
     <header class="topbar">
       <div class="brand-group">
@@ -19,7 +33,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.3.0</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.3.1</span>
           <span class="brand-subtitle">Bấm vào từng dòng để chỉnh thư mục cài đặt riêng</span>
         </div>
       </div>
@@ -119,6 +133,24 @@
   const initializedInputs = new Set();
   let updateDismissed = false;
   let lastLogCount = 0;
+  const splashStart = performance.now();
+  let splashDone = false;
+
+  function updateSplash(apps) {
+    if (splashDone) return;
+    const total = apps.length;
+    const scanned = apps.filter((a) => a.status_kind !== 'checking').length;
+    if (total > 0) {
+      document.getElementById('splash-status').textContent =
+        `Đang quét hệ thống... (${scanned}/${total})`;
+    }
+    // Hide once every app is scanned, but keep the splash visible long enough to avoid a flicker.
+    if (total > 0 && scanned === total) {
+      splashDone = true;
+      const wait = Math.max(0, 650 - (performance.now() - splashStart));
+      setTimeout(() => document.getElementById('splash').classList.add('hidden'), wait);
+    }
+  }
 
   function iconSvgFor(appId) {
     if (appId === 'vscode') {
@@ -331,6 +363,7 @@
     }
 
     const apps = s.apps || [];
+    updateSplash(apps);
     let installedCount = 0;
     let missingCount = 0;
     let anyScanning = false;

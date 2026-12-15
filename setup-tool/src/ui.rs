@@ -12,8 +12,9 @@ use crate::win32::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalPosition},
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     window::{Theme, WindowBuilder},
@@ -322,6 +323,19 @@ impl AppController {
     }
 }
 
+/// Centers the window on the monitor it currently occupies (falls back to the primary monitor).
+fn center_window(window: &tao::window::Window) {
+    let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) else {
+        return;
+    };
+    let m_pos = monitor.position();
+    let m_size = monitor.size();
+    let w_size = window.outer_size();
+    let x = m_pos.x + (m_size.width as i32 - w_size.width as i32) / 2;
+    let y = m_pos.y + (m_size.height as i32 - w_size.height as i32) / 2;
+    window.set_outer_position(PhysicalPosition::new(x, y));
+}
+
 fn build_html() -> String {
     INDEX_HTML.replace("/*__THEME_CSS__*/", THEME_CSS)
 }
@@ -339,16 +353,21 @@ pub fn run_gui() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
+    // Created hidden so it can be centered and revealed only once the splash has painted (no flash/jump).
     let window = match WindowBuilder::new()
         .with_title("Laptop Setup — Quản lý cài đặt phần mềm")
         .with_inner_size(LogicalSize::new(960.0, 680.0))
         .with_min_inner_size(LogicalSize::new(780.0, 520.0))
         .with_theme(Some(Theme::Dark))
+        .with_visible(false)
         .build(&event_loop)
     {
         Ok(w) => w,
         Err(_) => return,
     };
+    center_window(&window);
+    let mut shown = false;
+    let show_deadline = Instant::now() + Duration::from_millis(1500);
 
     let wake_proxy = proxy.clone();
     let bus = EventBus::with_waker(move || {
@@ -388,7 +407,19 @@ pub fn run_gui() {
     };
 
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        *control_flow = if shown {
+            ControlFlow::Wait
+        } else {
+            ControlFlow::WaitUntil(show_deadline)
+        };
+
+        // Safety net: reveal the window even if the page never reports ready.
+        if !shown && Instant::now() >= show_deadline {
+            shown = true;
+            window.set_visible(true);
+            window.set_focus();
+            *control_flow = ControlFlow::Wait;
+        }
 
         match event {
             Event::NewEvents(StartCause::Init) => {
@@ -420,6 +451,12 @@ pub fn run_gui() {
                 if let Ok(cmd) = serde_json::from_str::<IpcCommand>(&raw) {
                     match cmd {
                         IpcCommand::Ready => {
+                            if !shown {
+                                shown = true;
+                                window.set_visible(true);
+                                window.set_focus();
+                                *control_flow = ControlFlow::Wait;
+                            }
                             controller.drain_worker_events();
                             let json = controller.to_json();
                             let _ =
