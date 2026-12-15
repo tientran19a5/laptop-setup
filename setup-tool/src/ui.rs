@@ -809,9 +809,9 @@ fn pt_in_rect(rect: &RECT, x: i32, y: i32) -> bool {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_CREATE {
-        let create_ptr = lparam as *const *mut AppUiState;
-        if !create_ptr.is_null() {
-            let state_ptr = *create_ptr;
+        let cs = lparam as *const CREATESTRUCTW;
+        if !cs.is_null() && !(*cs).lpCreateParams.is_null() {
+            let state_ptr = (*cs).lpCreateParams as *mut AppUiState;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
             let state = &mut *state_ptr;
             state.hwnd = hwnd;
@@ -894,11 +894,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
             0
         }
         WM_SETCURSOR => {
-            if state.hover_btn.is_some() {
+            if (wparam as HWND) == hwnd
+                && (lparam & 0xFFFF) == HTCLIENT
+                && state.hover_btn.is_some()
+            {
                 SetCursor(LoadCursorW(null_mut(), IDC_HAND as *const u16));
                 return 1;
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_LBUTTONDOWN => {
+            SetFocus(hwnd);
+            0
         }
         WM_LBUTTONUP => {
             let x = (lparam & 0xFFFF) as i16 as i32;
@@ -961,10 +968,11 @@ pub fn run_gui() {
     let mut state = Box::new(AppUiState::new(&APPS[0]));
     let state_raw: *mut AppUiState = &mut *state;
 
+    let sys_dpi = unsafe { GetDpiForSystem() }.max(96) as i32;
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let win_w = 820;
-    let win_h = 560;
+    let win_w = (820 * sys_dpi + 48) / 96;
+    let win_h = (560 * sys_dpi + 48) / 96;
     let pos_x = ((screen_w - win_w) / 2).max(40);
     let pos_y = ((screen_h - win_h) / 2).max(40);
 
@@ -981,7 +989,7 @@ pub fn run_gui() {
             null_mut(),
             null_mut(),
             hinst,
-            &state_raw as *const *mut AppUiState as *mut _,
+            state_raw as *mut std::ffi::c_void,
         )
     };
 
@@ -1003,4 +1011,66 @@ pub fn run_gui() {
         }
     }
     drop(state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_gui_window_creation_and_paint() {
+        let hinst = unsafe { GetModuleHandleW(null()) };
+        let class_name = to_wide("LaptopAppSetupTestWindow");
+        let title = to_wide("Test Window");
+
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as UINT,
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: null_mut(),
+            hCursor: unsafe { LoadCursorW(null_mut(), IDC_ARROW as *const u16) },
+            hbrBackground: unsafe { GetStockObject(NULL_BRUSH) as HBRUSH },
+            lpszMenuName: null(),
+            lpszClassName: class_name.as_ptr(),
+            hIconSm: null_mut(),
+        };
+
+        unsafe {
+            RegisterClassExW(&wc);
+        }
+
+        let mut state = Box::new(AppUiState::new(&APPS[0]));
+        let state_raw: *mut AppUiState = &mut *state;
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                100,
+                100,
+                820,
+                560,
+                null_mut(),
+                null_mut(),
+                hinst,
+                state_raw as *mut std::ffi::c_void,
+            )
+        };
+
+        assert!(!hwnd.is_null(), "CreateWindowExW returned null");
+        assert_eq!(state.hwnd, hwnd, "WM_CREATE did not bind AppUiState");
+        assert!(!state.edit_dir.is_null(), "Child EDIT control was not created");
+
+        unsafe {
+            ShowWindow(hwnd, SW_SHOW);
+            UpdateWindow(hwnd);
+            assert_ne!(IsWindowVisible(hwnd), 0, "Window should be visible");
+            DestroyWindow(hwnd);
+        }
+    }
 }

@@ -39,7 +39,9 @@ pub const WM_CREATE: UINT = 0x0001;
 pub const WM_DESTROY: UINT = 0x0002;
 pub const WM_SIZE: UINT = 0x0005;
 pub const WM_PAINT: UINT = 0x000F;
+pub const WM_CLOSE: UINT = 0x0010;
 pub const WM_ERASEBKGND: UINT = 0x0014;
+pub const HTCLIENT: isize = 1;
 pub const WM_SETCURSOR: UINT = 0x0020;
 pub const WM_GETMINMAXINFO: UINT = 0x0024;
 pub const WM_SETFONT: UINT = 0x0030;
@@ -139,6 +141,22 @@ pub struct MINMAXINFO {
     pub ptMaxPosition: POINT,
     pub ptMinTrackSize: POINT,
     pub ptMaxTrackSize: POINT,
+}
+
+#[repr(C)]
+pub struct CREATESTRUCTW {
+    pub lpCreateParams: *mut c_void,
+    pub hInstance: HINSTANCE,
+    pub hMenu: HMENU,
+    pub hwndParent: HWND,
+    pub cy: i32,
+    pub cx: i32,
+    pub y: i32,
+    pub x: i32,
+    pub style: i32,
+    pub lpszName: *const u16,
+    pub lpszClass: *const u16,
+    pub dwExStyle: DWORD,
 }
 
 #[repr(C)]
@@ -269,8 +287,12 @@ extern "system" {
     ) -> i32;
     pub fn GetSystemMetrics(nIndex: i32) -> i32;
     pub fn SetProcessDpiAwarenessContext(value: isize) -> BOOL;
+    pub fn GetDpiForSystem() -> UINT;
     pub fn GetDpiForWindow(hwnd: HWND) -> UINT;
     pub fn EnableWindow(hWnd: HWND, bEnable: BOOL) -> BOOL;
+    pub fn IsWindowVisible(hWnd: HWND) -> BOOL;
+    pub fn SetFocus(hWnd: HWND) -> HWND;
+    pub fn DestroyWindow(hWnd: HWND) -> BOOL;
     pub fn SetWindowLongPtrW(hWnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
     pub fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) -> isize;
 }
