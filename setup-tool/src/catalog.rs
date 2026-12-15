@@ -22,7 +22,7 @@ pub struct AppSpec {
     pub cli_shim_rel_paths: &'static [&'static str],
     pub cli_cmd: &'static str,
     pub package_json_rel_path: Option<&'static str>,
-    pub direct_download_url: &'static str,
+    pub direct_download_urls: &'static [&'static str],
     pub installer_filename: &'static str,
     pub installer_kind: InstallerKind,
 }
@@ -31,8 +31,8 @@ pub const APPS: &[AppSpec] = &[AppSpec {
     id: "vscode",
     name: "Visual Studio Code",
     publisher: "Microsoft",
-    category: "Công cụ lập trình",
-    description: "Trình soạn thảo mã nguồn nhẹ, mạnh mẽ. Tự động cấu hình PATH & menu chuột phải Open with Code.",
+    category: "Trình soạn thảo mã nguồn",
+    description: "Tự động đăng ký biến môi trường PATH, liên kết tệp mã nguồn và thêm mục Open with Code vào menu chuột phải.",
     winget_id: "Microsoft.VisualStudioCode",
     default_custom_dir: r"C:\Resources\Applications\Microsoft VS Code",
     folder_leaf_name: "Microsoft VS Code",
@@ -58,7 +58,10 @@ pub const APPS: &[AppSpec] = &[AppSpec {
     cli_shim_rel_paths: &[r"bin\code.cmd", "code.cmd"],
     cli_cmd: "code.cmd",
     package_json_rel_path: Some(r"resources\app\package.json"),
-    direct_download_url: "https://update.code.visualstudio.com/latest/win32-x64-user/stable",
+    direct_download_urls: &[
+        "https://code.visualstudio.com/sha/download?build=stable&os=win32-x64-user",
+        "https://update.code.visualstudio.com/latest/win32-x64-user/stable",
+    ],
     installer_filename: "VSCodeUserSetup-x64.exe",
     installer_kind: InstallerKind::InnoSetup {
         merge_tasks: "!runcode,addcontextmenufiles,addcontextmenufolders,associatewithfiles,addtopath",

@@ -1,14 +1,12 @@
 use crate::catalog::{AppSpec, InstallerKind};
 use crate::detector::{check_winget_version, detect_app, DetectionStatus, CREATE_NO_WINDOW};
-use crate::win32::{PostMessageW, HWND, WM_APP};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-
-pub const WM_WORKER_EVENT: u32 = WM_APP + 1;
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub enum WorkerEvent {
@@ -24,17 +22,27 @@ pub enum WorkerEvent {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct EventBus {
-    hwnd: isize,
     queue: Arc<Mutex<Vec<WorkerEvent>>>,
+    waker: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl EventBus {
-    pub fn new(hwnd: HWND) -> Self {
+    pub fn new() -> Self {
         Self {
-            hwnd: hwnd as isize,
             queue: Arc::new(Mutex::new(Vec::new())),
+            waker: None,
+        }
+    }
+
+    pub fn with_waker<F>(waker: F) -> Self
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        Self {
+            queue: Arc::new(Mutex::new(Vec::new())),
+            waker: Some(Arc::new(waker)),
         }
     }
 
@@ -42,8 +50,8 @@ impl EventBus {
         if let Ok(mut q) = self.queue.lock() {
             q.push(event);
         }
-        unsafe {
-            PostMessageW(self.hwnd as HWND, WM_WORKER_EVENT, 0, 0);
+        if let Some(w) = &self.waker {
+            w();
         }
     }
 
@@ -100,9 +108,6 @@ pub fn build_inno_args(custom_dir: Option<&str>, merge_tasks: &str) -> (Vec<Stri
 
 pub fn scan_async(spec: &'static AppSpec, custom_dir: String, bus: EventBus) {
     std::thread::spawn(move || {
-        let winget = check_winget_version();
-        bus.push(WorkerEvent::WingetStatus(winget));
-
         let hint = if custom_dir.trim().is_empty() {
             None
         } else {
@@ -133,6 +138,9 @@ pub fn scan_async(spec: &'static AppSpec, custom_dir: String, bus: EventBus) {
             app_id: spec.id.to_string(),
             status,
         });
+
+        let winget = check_winget_version();
+        bus.push(WorkerEvent::WingetStatus(winget));
     });
 }
 
@@ -163,14 +171,15 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
             ),
         };
 
-        // Attempt 1: Winget
+        // Attempt 1: Winget (explicitly pinned to `--source winget` + `--force` to bypass broken msstore REST calls)
         if let Some(wg_ver) = check_winget_version() {
             bus.push(WorkerEvent::WingetStatus(Some(wg_ver)));
             bus.push(WorkerEvent::StatusUpdated {
                 app_id: spec.id.to_string(),
-                status: DetectionStatus::Installing(
-                    "Đang tải & cài đặt qua Winget...".to_string(),
-                ),
+                status: DetectionStatus::Installing {
+                    step: "Đang tải & cài đặt qua Winget (--source winget)...".to_string(),
+                    percent: None,
+                },
             });
             bus.push(WorkerEvent::Log(format!(
                 "▶ Đang cài đặt {} qua Winget ({})...",
@@ -182,9 +191,12 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 "--id".to_string(),
                 spec.winget_id.to_string(),
                 "-e".to_string(),
+                "--source".to_string(),
+                "winget".to_string(),
                 "--accept-package-agreements".to_string(),
                 "--accept-source-agreements".to_string(),
                 "--disable-interactivity".to_string(),
+                "--force".to_string(),
             ];
             if !winget_override.is_empty() {
                 wg_args.push("--override".to_string());
@@ -199,6 +211,19 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 .spawn();
 
             if let Ok(mut child) = spawned {
+                let stderr_handle = child.stderr.take().map(|stderr| {
+                    let bus_err = bus.clone();
+                    std::thread::spawn(move || {
+                        let reader = BufReader::new(stderr);
+                        for line in reader.lines().map_while(Result::ok) {
+                            let cleaned = clean_progress_line(&line);
+                            if !cleaned.is_empty() {
+                                bus_err.push(WorkerEvent::Log(format!("  [winget] {}", cleaned)));
+                            }
+                        }
+                    })
+                });
+
                 if let Some(stdout) = child.stdout.take() {
                     let reader = BufReader::new(stdout);
                     for line in reader.lines().map_while(Result::ok) {
@@ -208,7 +233,11 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                         }
                     }
                 }
-                let _ = child.wait();
+
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
+                let exit_status = child.wait();
                 let verified = detect_app(spec, dir_hint);
                 if verified.is_installed() {
                     bus.push(WorkerEvent::Log(format!(
@@ -221,35 +250,35 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                     });
                     return;
                 }
-            }
 
-            bus.push(WorkerEvent::Log(
-                "⚠ Winget không hoàn tất cài đặt, tự động chuyển sang tải trực tiếp từ Microsoft..."
-                    .to_string(),
-            ));
+                let code_note = exit_status
+                    .ok()
+                    .and_then(|s| s.code())
+                    .map(|c| format!(" (mã thoát: 0x{:X})", c as u32))
+                    .unwrap_or_default();
+                bus.push(WorkerEvent::Log(format!(
+                    "⚠ Winget chưa hoàn tất{}, tự động chuyển sang tải trực tiếp từ máy chủ Microsoft...",
+                    code_note
+                )));
+            } else {
+                bus.push(WorkerEvent::Log(
+                    "⚠ Không gọi được Winget, tự động chuyển sang tải trực tiếp từ Microsoft..."
+                        .to_string(),
+                ));
+            }
         } else {
             bus.push(WorkerEvent::Log(
-                "⚠ Máy chưa có Winget, tự động tải bộ cài trực tiếp từ Microsoft...".to_string(),
+                "ℹ Máy chưa có Winget, tự động tải bộ cài trực tiếp từ Microsoft...".to_string(),
             ));
         }
 
-        // Attempt 2: Direct Official Download Fallback
-        bus.push(WorkerEvent::StatusUpdated {
-            app_id: spec.id.to_string(),
-            status: DetectionStatus::Installing(
-                "Đang tải bộ cài chính chủ từ Microsoft...".to_string(),
-            ),
-        });
-        bus.push(WorkerEvent::Log(format!(
-            "▶ Đang tải {} từ {}...",
-            spec.installer_filename, spec.direct_download_url
-        )));
-
+        // Attempt 2: Resilient Multi-Mirror Direct Download with live progress
         let temp_path: PathBuf = std::env::temp_dir().join(spec.installer_filename);
         let _ = fs::remove_file(&temp_path);
 
-        let downloaded = download_file(spec.direct_download_url, &temp_path);
-        if let Err(err) = downloaded {
+        if let Err(err) =
+            download_file_with_progress(spec.id, spec.direct_download_urls, &temp_path, &bus)
+        {
             let msg = format!("Tải bộ cài thất bại: {}", err);
             bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
             bus.push(WorkerEvent::InstallFinished {
@@ -261,12 +290,14 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
 
         bus.push(WorkerEvent::StatusUpdated {
             app_id: spec.id.to_string(),
-            status: DetectionStatus::Installing(
-                "Đang chạy cài đặt ngầm (Silent Install)...".to_string(),
-            ),
+            status: DetectionStatus::Installing {
+                step: "Đang giải nén & cài đặt ngầm (Silent Install)...".to_string(),
+                percent: Some(95),
+            },
         });
         bus.push(WorkerEvent::Log(
-            "▶ Đang chạy trình cài đặt ngầm (tự thêm PATH & menu chuột phải)...".to_string(),
+            "▶ Đang chạy bộ cài đặt ngầm (tự thêm PATH & menu chuột phải Open with Code)..."
+                .to_string(),
         ));
 
         let run_res = Command::new(&temp_path)
@@ -290,7 +321,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                     });
                 } else {
                     let msg = format!(
-                        "Trình cài đặt thoát với mã {:?} nhưng chưa thấy {}",
+                        "Trình cài đặt kết thúc (mã {:?}) nhưng chưa phát hiện được {}",
                         out.status.code(),
                         spec.name
                     );
@@ -302,7 +333,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 }
             }
             Err(e) => {
-                let msg = format!("Không thể chạy bộ cài: {}", e);
+                let msg = format!("Không thể khởi chạy bộ cài: {}", e);
                 bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
                 bus.push(WorkerEvent::InstallFinished {
                     app_id: spec.id.to_string(),
@@ -313,46 +344,190 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
     });
 }
 
-fn download_file(url: &str, dest: &PathBuf) -> Result<(), String> {
-    let dest_str = dest.to_string_lossy().to_string();
+fn probe_content_length(url: &str) -> Option<u64> {
+    let out = Command::new("curl.exe")
+        .args(["-sIL", "--connect-timeout", "8", url])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let headers = String::from_utf8_lossy(&out.stdout);
+    let mut last_len = None;
+    for line in headers.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("content-length:") {
+            if let Ok(n) = rest.trim().parse::<u64>() {
+                if n > 1_000_000 {
+                    last_len = Some(n);
+                }
+            }
+        }
+    }
+    last_len
+}
 
-    // Try built-in Windows 10/11 curl.exe first
-    let curl_ok = Command::new("curl.exe")
-        .args(["-L", "--fail", "--silent", "--show-error", "-o", &dest_str, url])
+fn download_file_with_progress(
+    app_id: &str,
+    urls: &[&str],
+    dest: &Path,
+    bus: &EventBus,
+) -> Result<(), String> {
+    let dest_str = dest.to_string_lossy().to_string();
+    let mut errors: Vec<String> = Vec::new();
+
+    // Pass 1: Built-in Windows curl.exe with automatic retries & live file-size progress
+    for (idx, &url) in urls.iter().enumerate() {
+        let _ = fs::remove_file(dest);
+        bus.push(WorkerEvent::Log(format!(
+            "▶ Đang tải trực tiếp (nguồn {}/{}): {}",
+            idx + 1,
+            urls.len(),
+            url
+        )));
+        bus.push(WorkerEvent::StatusUpdated {
+            app_id: app_id.to_string(),
+            status: DetectionStatus::Installing {
+                step: "Đang kết nối tới máy chủ tải xuống của Microsoft...".to_string(),
+                percent: Some(2),
+            },
+        });
+
+        let total_bytes = probe_content_length(url).unwrap_or(108_000_000);
+        let total_mb = total_bytes as f64 / 1_048_576.0;
+
+        let spawned = Command::new("curl.exe")
+            .args([
+                "-L",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--retry",
+                "3",
+                "--retry-delay",
+                "2",
+                "--retry-all-errors",
+                "--connect-timeout",
+                "15",
+                "-o",
+                &dest_str,
+                url,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stderr(Stdio::piped())
+            .spawn();
+
+        if let Ok(mut child) = spawned {
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_status)) => break,
+                    Ok(None) => {
+                        let current = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+                        if current > 0 {
+                            let cur_mb = current as f64 / 1_048_576.0;
+                            let pct = ((current.saturating_mul(92) / total_bytes.max(1)) as u8)
+                                .clamp(3, 92);
+                            bus.push(WorkerEvent::StatusUpdated {
+                                app_id: app_id.to_string(),
+                                status: DetectionStatus::Installing {
+                                    step: format!(
+                                        "Đang tải bộ cài: {:.1} MB / {:.1} MB",
+                                        cur_mb, total_mb
+                                    ),
+                                    percent: Some(pct),
+                                },
+                            });
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    Err(_) => break,
+                }
+            }
+
+            let output = child.wait_with_output();
+            if let Ok(out) = output {
+                if out.status.success() && is_valid_installer_file(dest) {
+                    let final_mb =
+                        fs::metadata(dest).map(|m| m.len()).unwrap_or(0) as f64 / 1_048_576.0;
+                    bus.push(WorkerEvent::Log(format!(
+                        "✔ Tải hoàn tất bộ cài ({:.1} MB).",
+                        final_mb
+                    )));
+                    return Ok(());
+                }
+                let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if !err_txt.is_empty() {
+                    bus.push(WorkerEvent::Log(format!("  ⚠ curl: {}", err_txt)));
+                    errors.push(err_txt);
+                }
+            }
+        }
+    }
+
+    // Pass 2: PowerShell fallback across all mirrors
+    for &url in urls {
+        let _ = fs::remove_file(dest);
+        bus.push(WorkerEvent::StatusUpdated {
+            app_id: app_id.to_string(),
+            status: DetectionStatus::Installing {
+                step: "Đang tải dự phòng qua PowerShell...".to_string(),
+                percent: None,
+            },
+        });
+        let ps_cmd = format!(
+            "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '{}' -OutFile '{}' -UseBasicParsing",
+            url.replace('\'', "''"),
+            dest_str.replace('\'', "''")
+        );
+        if let Ok(ps_out) = Command::new("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if ps_out.status.success() && is_valid_installer_file(dest) {
+                return Ok(());
+            }
+            let stderr = String::from_utf8_lossy(&ps_out.stderr).trim().to_string();
+            if !stderr.is_empty() {
+                errors.push(stderr);
+            }
+        }
+    }
+
+    Err(errors
+        .last()
+        .cloned()
+        .unwrap_or_else(|| "Không thể kết nối tới máy chủ tải xuống (kiểm tra DNS / mạng).".to_string()))
+}
+
+pub fn bootstrap_webview2() -> bool {
+    let temp = std::env::temp_dir().join("MicrosoftEdgeWebview2Setup.exe");
+    let temp_str = temp.to_string_lossy().to_string();
+    let url = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+
+    let ok = Command::new("curl.exe")
+        .args(["-L", "--fail", "--silent", "-o", &temp_str, url])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
 
-    if curl_ok && is_valid_installer_file(dest) {
-        return Ok(());
+    if !ok {
+        return false;
     }
 
-    // Fallback to PowerShell Invoke-WebRequest
-    let ps_cmd = format!(
-        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '{}' -OutFile '{}' -UseBasicParsing",
-        url.replace('\'', "''"),
-        dest_str.replace('\'', "''")
-    );
-    let ps_out = Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
+    let ran = Command::new(&temp)
+        .args(["/silent", "/install"])
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
-
-    if ps_out.status.success() && is_valid_installer_file(dest) {
-        return Ok(());
-    }
-
-    let stderr = String::from_utf8_lossy(&ps_out.stderr).trim().to_string();
-    if stderr.is_empty() {
-        Err("Không tải được file cài đặt (kiểm tra kết nối mạng).".to_string())
-    } else {
-        Err(stderr)
-    }
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let _ = fs::remove_file(&temp);
+    ran
 }
 
-fn is_valid_installer_file(path: &PathBuf) -> bool {
+fn is_valid_installer_file(path: &Path) -> bool {
     fs::metadata(path)
         .map(|m| m.is_file() && m.len() > 1_000_000)
         .unwrap_or(false)

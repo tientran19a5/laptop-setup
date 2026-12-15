@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>/*__THEME_CSS__*/</style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+            <path d="M8 21h8"></path>
+            <path d="M12 17v4"></path>
+            <path d="m9 10 2 2 4-4"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">Laptop Setup</h1>
+          <p class="brand-subtitle">Kiểm tra &amp; cài đặt nhanh phần mềm chuẩn cá nhân sau khi cài lại Windows</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div id="winget-chip" class="chip">
+          <span class="chip-dot"></span>
+          <span id="winget-text">Winget: đang kiểm tra</span>
+        </div>
+        <button id="btn-refresh" class="btn btn-outline" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
+            <path d="M21 3v5h-5"></path>
+          </svg>
+          <span>Quét lại</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="app-card">
+      <div class="card-header">
+        <div class="app-identity">
+          <div class="app-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M17.5 2L7.2 11.4 3.2 8.3 1.5 9.2v5.6l1.7.9 4-3.1L17.5 22l5-2.4V4.4L17.5 2zm0 4.7v10.6L10.3 12l7.2-5.3z" fill="#3B82F6"/>
+            </svg>
+          </div>
+          <div>
+            <div class="app-name" id="app-name">Visual Studio Code</div>
+            <div class="app-meta">
+              <span class="pkg-id" id="app-pkg">Microsoft.VisualStudioCode</span>
+              <span class="app-category" id="app-cat">Trình soạn thảo mã nguồn</span>
+            </div>
+          </div>
+        </div>
+        <div id="status-chip" class="chip active">
+          <span class="chip-dot"></span>
+          <span id="status-text">Đang kiểm tra...</span>
+        </div>
+      </div>
+
+      <p class="app-desc" id="app-desc">
+        Tự động đăng ký biến môi trường PATH, liên kết tệp mã nguồn và thêm mục Open with Code vào menu chuột phải.
+      </p>
+
+      <div class="telemetry-strip">
+        <div class="telemetry-cell">
+          <span class="telemetry-label">Phiên bản</span>
+          <span class="telemetry-value" id="tel-version">—</span>
+        </div>
+        <div class="telemetry-cell">
+          <span class="telemetry-label">Nguồn nhận diện</span>
+          <span class="telemetry-value" id="tel-method">Đang quét...</span>
+        </div>
+        <div class="telemetry-cell">
+          <span class="telemetry-label">Vị trí trên máy</span>
+          <span class="telemetry-value mono" id="tel-dir">—</span>
+        </div>
+      </div>
+
+      <div id="error-box" class="error-banner" style="display:none;"></div>
+
+      <div class="field-block">
+        <div class="field-header">
+          <label class="field-label" for="dir-input">Thư mục đích khi cài đặt</label>
+          <span class="field-hint">Để trống sẽ dùng thư mục mặc định của Windows</span>
+        </div>
+        <div class="input-row">
+          <input id="dir-input" class="text-input" type="text" spellcheck="false"
+            placeholder="Mặc định: AppData\Local\Programs\Microsoft VS Code" />
+          <button id="btn-browse" class="btn btn-outline" type="button">Chọn...</button>
+          <button id="btn-default" class="btn btn-outline" type="button">Mặc định</button>
+        </div>
+      </div>
+
+      <div id="progress-box" class="progress-box" style="display:none;">
+        <div class="progress-meta">
+          <span id="progress-step">Đang chuẩn bị cài đặt...</span>
+          <span id="progress-pct"></span>
+        </div>
+        <div class="progress-track" id="progress-track">
+          <div id="progress-bar" class="progress-indeterminate"></div>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <div class="action-buttons" id="action-buttons"></div>
+        <span class="action-note" id="action-note">Tự động thêm PATH &amp; menu chuột phải Open with Code</span>
+      </div>
+    </section>
+
+    <section class="log-panel">
+      <div class="log-header">
+        <span class="log-title">Nhật ký tiến trình</span>
+        <button id="btn-copy" class="btn btn-ghost" type="button">Sao chép</button>
+      </div>
+      <div class="log-body" id="log-body"></div>
+    </section>
+  </div>
+
+<script>
+  const send = (obj) => window.ipc.postMessage(JSON.stringify(obj));
+  const dirInput = document.getElementById('dir-input');
+  let inputFocused = false;
+  let lastLogCount = 0;
+
+  dirInput.addEventListener('focus', () => { inputFocused = true; });
+  dirInput.addEventListener('blur', () => { inputFocused = false; });
+
+  document.getElementById('btn-refresh').addEventListener('click', () => {
+    send({ cmd: 'refresh', custom_dir: dirInput.value });
+  });
+
+  document.getElementById('btn-browse').addEventListener('click', () => {
+    send({ cmd: 'browse_dir' });
+  });
+
+  document.getElementById('btn-default').addEventListener('click', () => {
+    dirInput.value = '';
+  });
+
+  document.getElementById('btn-copy').addEventListener('click', (e) => {
+    send({ cmd: 'copy_logs' });
+    const btn = e.currentTarget;
+    btn.textContent = 'Đã sao chép ✓';
+    setTimeout(() => { btn.textContent = 'Sao chép'; }, 1400);
+  });
+
+  window.__setCustomDir = (val) => {
+    dirInput.value = val;
+  };
+
+  window.__applyState = (s) => {
+    document.getElementById('app-name').textContent = s.name;
+    document.getElementById('app-pkg').textContent = s.winget_id;
+    document.getElementById('app-cat').textContent = s.category;
+    document.getElementById('app-desc').textContent = s.description;
+
+    if (!inputFocused && dirInput.dataset.initialized !== '1') {
+      dirInput.value = s.custom_dir || '';
+      dirInput.dataset.initialized = '1';
+    }
+
+    const wgChip = document.getElementById('winget-chip');
+    const wgText = document.getElementById('winget-text');
+    if (!s.winget_checked) {
+      wgChip.className = 'chip';
+      wgText.textContent = 'Winget: đang kiểm tra';
+    } else if (s.winget_version) {
+      wgChip.className = 'chip ready';
+      wgText.textContent = 'Winget ' + s.winget_version;
+    } else {
+      wgChip.className = 'chip warn';
+      wgText.textContent = 'Chế độ tải trực tiếp';
+    }
+
+    const busy = s.status_kind === 'checking' || s.status_kind === 'installing';
+    dirInput.disabled = s.status_kind === 'installing';
+    document.getElementById('btn-browse').disabled = s.status_kind === 'installing';
+    document.getElementById('btn-default').disabled = s.status_kind === 'installing';
+    document.getElementById('btn-refresh').disabled = busy;
+
+    const stChip = document.getElementById('status-chip');
+    const stText = document.getElementById('status-text');
+    const telVer = document.getElementById('tel-version');
+    const telMethod = document.getElementById('tel-method');
+    const telDir = document.getElementById('tel-dir');
+    const errBox = document.getElementById('error-box');
+    const progBox = document.getElementById('progress-box');
+
+    errBox.style.display = 'none';
+    progBox.style.display = 'none';
+
+    if (s.status_kind === 'installed') {
+      stChip.className = 'chip ready';
+      stText.textContent = 'Đã cài đặt · v' + s.version;
+      telVer.textContent = 'v' + s.version;
+      telVer.className = 'telemetry-value';
+      telMethod.textContent = s.method || 'Đã xác thực';
+      telMethod.className = 'telemetry-value';
+      telDir.textContent = s.install_dir || '—';
+      telDir.title = s.install_dir || '';
+      telDir.className = 'telemetry-value mono';
+    } else if (s.status_kind === 'not_installed') {
+      stChip.className = 'chip warn';
+      stText.textContent = 'Chưa cài đặt';
+      telVer.textContent = 'Chưa có';
+      telVer.className = 'telemetry-value muted';
+      telMethod.textContent = 'Đã quét 3 lớp';
+      telMethod.className = 'telemetry-value muted';
+      telDir.textContent = 'Chưa phát hiện trên hệ thống';
+      telDir.className = 'telemetry-value muted';
+    } else if (s.status_kind === 'installing') {
+      stChip.className = 'chip active';
+      stText.textContent = 'Đang cài đặt...';
+      progBox.style.display = 'flex';
+      document.getElementById('progress-step').textContent = s.step_text || 'Đang xử lý...';
+      const bar = document.getElementById('progress-bar');
+      const pctEl = document.getElementById('progress-pct');
+      if (typeof s.percent === 'number') {
+        pctEl.textContent = s.percent + '%';
+        bar.className = 'progress-fill';
+        bar.style.width = s.percent + '%';
+      } else {
+        pctEl.textContent = '';
+        bar.className = 'progress-indeterminate';
+        bar.style.width = '';
+      }
+    } else if (s.status_kind === 'failed') {
+      stChip.className = 'chip danger';
+      stText.textContent = 'Cài đặt thất bại';
+      errBox.style.display = 'block';
+      errBox.textContent = s.error_text || 'Đã xảy ra lỗi trong quá trình cài đặt.';
+    } else {
+      stChip.className = 'chip active';
+      stText.textContent = 'Đang kiểm tra...';
+    }
+
+    const actWrap = document.getElementById('action-buttons');
+    actWrap.innerHTML = '';
+    if (s.status_kind === 'installed') {
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-cobalt';
+      openBtn.textContent = 'Mở thư mục cài đặt';
+      openBtn.onclick = () => send({ cmd: 'open_dir' });
+      actWrap.appendChild(openBtn);
+
+      const reBtn = document.createElement('button');
+      reBtn.type = 'button';
+      reBtn.className = 'btn btn-secondary';
+      reBtn.textContent = 'Cài lại / Cập nhật';
+      reBtn.onclick = () => send({ cmd: 'install', custom_dir: dirInput.value });
+      actWrap.appendChild(reBtn);
+    } else {
+      const instBtn = document.createElement('button');
+      instBtn.type = 'button';
+      instBtn.className = 'btn btn-primary';
+      instBtn.disabled = busy;
+      instBtn.textContent = s.status_kind === 'installing'
+        ? 'Đang tải & cài đặt...'
+        : 'Tải & cài đặt Visual Studio Code';
+      instBtn.onclick = () => send({ cmd: 'install', custom_dir: dirInput.value });
+      actWrap.appendChild(instBtn);
+    }
+
+    if (Array.isArray(s.logs) && s.logs.length !== lastLogCount) {
+      lastLogCount = s.logs.length;
+      const logBody = document.getElementById('log-body');
+      logBody.innerHTML = '';
+      for (const line of s.logs) {
+        const div = document.createElement('div');
+        let cls = 'log-line';
+        if (line.startsWith('✔')) cls += ' ok';
+        else if (line.startsWith('⚠')) cls += ' warn';
+        else if (line.startsWith('✖')) cls += ' err';
+        div.className = cls;
+        div.textContent = line;
+        logBody.appendChild(div);
+      }
+      logBody.scrollTop = logBody.scrollHeight;
+    }
+  };
+
+  window.addEventListener('DOMContentLoaded', () => {
+    send({ cmd: 'ready' });
+  });
+</script>
+</body>
+</html>
