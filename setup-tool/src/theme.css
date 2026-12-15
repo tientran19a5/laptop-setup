@@ -10,8 +10,8 @@
   --ink: #fafafa;
   --ink-secondary: #a1a1aa;
   --ink-muted: #71717a;
-  --cobalt: #2563eb;
-  --cobalt-bright: #3b82f6;
+  --cobalt: #0e9468;
+  --cobalt-bright: #33d097;
   --emerald: #10b981;
   --emerald-bg: rgba(16, 185, 129, 0.11);
   --emerald-border: rgba(16, 185, 129, 0.28);
@@ -21,8 +21,8 @@
   --rose: #f43f5e;
   --rose-bg: rgba(244, 63, 94, 0.11);
   --rose-border: rgba(244, 63, 94, 0.3);
-  --blue-bg: rgba(59, 130, 246, 0.12);
-  --blue-border: rgba(59, 130, 246, 0.3);
+  --blue-bg: rgba(34, 211, 238, 0.12);
+  --blue-border: rgba(34, 211, 238, 0.3);
   --slate-bg: rgba(148, 163, 184, 0.1);
   --slate-border: rgba(148, 163, 184, 0.24);
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -30,13 +30,13 @@
   --ok-fg: #6ee7b7;
   --warn-fg: #fcd34d;
   --err-fg: #fda4af;
-  --info-fg: #93c5fd;
+  --info-fg: #67e8f9;
   --queued-fg: #cbd5e1;
   --queued-dot: #94a3b8;
-  --update-fg: #dbeafe;
+  --update-fg: #d1fae5;
   --err-banner-fg: #fecdd3;
   --log-fg: #d4d4d8;
-  --track-bg: #1e293b;
+  --track-bg: #16302a;
   --btn-primary-hover: #e4e4e7;
   --scroll-thumb: #27272a;
   --scroll-thumb-hover: #3f3f46;
@@ -66,20 +66,20 @@
   --amber-border: rgba(217, 119, 6, 0.38);
   --rose-bg: rgba(244, 63, 94, 0.09);
   --rose-border: rgba(225, 29, 72, 0.32);
-  --blue-bg: rgba(59, 130, 246, 0.1);
-  --blue-border: rgba(37, 99, 235, 0.32);
+  --blue-bg: rgba(8, 145, 178, 0.1);
+  --blue-border: rgba(8, 145, 178, 0.32);
   --slate-bg: rgba(100, 116, 139, 0.1);
   --slate-border: rgba(100, 116, 139, 0.3);
   --ok-fg: #047857;
   --warn-fg: #b45309;
   --err-fg: #be123c;
-  --info-fg: #1d4ed8;
+  --info-fg: #0e7490;
   --queued-fg: #475569;
   --queued-dot: #64748b;
-  --update-fg: #1e3a8a;
+  --update-fg: #064e3b;
   --err-banner-fg: #9f1239;
   --log-fg: #3f3f46;
-  --track-bg: #dbeafe;
+  --track-bg: #d1fae5;
   --btn-primary-hover: #27272a;
   --scroll-thumb: #d4d4d8;
   --scroll-thumb-hover: #a1a1aa;
@@ -130,7 +130,7 @@
 }
 
 .seg-btn:focus-visible {
-  outline: 2px solid rgba(59, 130, 246, 0.6);
+  outline: 2px solid rgba(51, 208, 151, 0.6);
   outline-offset: 1px;
 }
 
@@ -231,8 +231,8 @@ html, body {
   gap: 12px;
   padding: 8px 13px;
   border-radius: 8px;
-  background: rgba(37, 99, 235, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.34);
+  background: rgba(51, 208, 151, 0.12);
+  border: 1px solid rgba(51, 208, 151, 0.34);
   flex-shrink: 0;
 }
 
@@ -483,7 +483,7 @@ html, body {
 }
 
 .btn:focus-visible {
-  outline: 2px solid rgba(59, 130, 246, 0.6);
+  outline: 2px solid rgba(51, 208, 151, 0.6);
   outline-offset: 1px;
 }
 
@@ -1124,4 +1124,63 @@ html, body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scroll-thumb-hover);
+}
+
+
+/* Brand: logo tiles + accent synced with the charcoal / teal logo */
+.brand-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  padding: 5px;
+  background: #f4f4f5;
+  border: 1px solid var(--border);
+}
+
+.splash-mark {
+  width: 84px;
+  height: 84px;
+  border-radius: 18px;
+  padding: 11px;
+  background: #f4f4f5;
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 34px rgba(51, 208, 151, 0.2);
+}
+
+.brand-mark .logo,
+.splash-mark .logo {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.btn-primary {
+  background: var(--cobalt);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--cobalt-bright);
+  color: #04231a;
+}
+
+.chk:checked {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+}
+
+.chk:checked::after {
+  border-color: #ffffff;
+}
+
+.search-input:focus,
+.text-input:focus {
+  border-color: var(--cobalt-bright);
+}
+
+.brand-title {
+  background: linear-gradient(90deg, var(--ink) 0%, var(--ink) 55%, var(--cobalt-bright) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }

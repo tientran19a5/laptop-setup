@@ -1,6 +1,6 @@
 [package]
 name = "laptop-setup"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2021"
 description = "Công cụ kiểm tra và cài đặt nhanh phần mềm sau khi cài lại Windows"
 
@@ -9,6 +9,9 @@ tao = "0.38.0"
 wry = "0.58.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+
+[build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = "z"

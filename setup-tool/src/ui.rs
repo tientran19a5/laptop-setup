@@ -18,13 +18,27 @@ use tao::{
     dpi::{LogicalSize, PhysicalPosition},
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    platform::windows::WindowExtWindows,
-    window::{Theme, WindowBuilder},
+    platform::windows::{IconExtWindows, WindowExtWindows},
+    window::{Icon, Theme, WindowBuilder},
 };
 use wry::{WebContext, WebViewBuilder};
 
 const THEME_CSS: &str = include_str!("theme.css");
 const INDEX_HTML: &str = include_str!("index.html");
+const LOGO_SVG: &str = include_str!("../assets/logo/logo.svg");
+
+/// Builds an SVG `<symbol>` from the logo file so the page can reuse it via `<use>` without duplicating paths.
+fn logo_symbol() -> String {
+    let start = LOGO_SVG.find("<g").unwrap_or(0);
+    let end = LOGO_SVG
+        .rfind("</g>")
+        .map(|i| i + 4)
+        .unwrap_or(LOGO_SVG.len());
+    format!(
+        "<symbol id=\"app-logo\" viewBox=\"343 556 1363 937\">{}</symbol>",
+        &LOGO_SVG[start..end]
+    )
+}
 
 #[derive(Debug, Clone)]
 enum UserEvent {
@@ -396,6 +410,7 @@ fn theme_background(theme: &str) -> (u8, u8, u8, u8) {
 fn build_html(lang: &str, theme: &str) -> String {
     INDEX_HTML
         .replace("/*__THEME_CSS__*/", THEME_CSS)
+        .replace("__LOGO_SYMBOL__", &logo_symbol())
         .replace("__LANG__", lang)
         .replace("__THEME__", theme)
 }
@@ -424,6 +439,7 @@ pub fn run_gui() {
     // Created hidden so it can be centered and revealed only once the splash has painted (no flash/jump).
     let window = match WindowBuilder::new()
         .with_title(window_title())
+        .with_window_icon(Icon::from_resource(1, None).ok())
         .with_inner_size(LogicalSize::new(960.0, 680.0))
         .with_min_inner_size(LogicalSize::new(780.0, 520.0))
         .with_theme(saved_theme.map(theme_enum))
@@ -731,6 +747,8 @@ mod tests {
         let html = build_html("en", "dark");
         assert!(html.contains("search-input"));
         assert!(html.contains("install_batch"));
+        assert!(html.contains("id=\"app-logo\""));
+        assert!(!html.contains("__LOGO_SYMBOL__"));
     }
 
     #[test]
