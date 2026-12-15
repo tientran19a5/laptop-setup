@@ -58,6 +58,10 @@ enum IpcCommand {
         app_id: String,
     },
     SelfUpdate,
+    SetPrefs {
+        lang: Option<String>,
+        theme: Option<String>,
+    },
     CopyLogs,
 }
 
@@ -66,8 +70,10 @@ struct AppCardPayload<'a> {
     app_id: &'a str,
     name: &'a str,
     category: &'a str,
+    category_en: &'a str,
     winget_id: &'a str,
     description: &'a str,
+    description_en: &'a str,
     folder_leaf_name: &'a str,
     custom_dir: &'a str,
     status_kind: &'a str,
@@ -81,6 +87,8 @@ struct AppCardPayload<'a> {
 
 #[derive(Debug, Serialize)]
 struct DashboardPayload<'a> {
+    lang: &'a str,
+    theme: &'a str,
     app_version: &'a str,
     update_available: bool,
     update_remote_version: Option<&'a str>,
@@ -99,6 +107,8 @@ struct AppItemState {
 }
 
 struct AppController {
+    lang: String,
+    theme: String,
     items: Vec<AppItemState>,
     install_queue: VecDeque<(String, String)>,
     active_install: Option<String>,
@@ -113,8 +123,9 @@ struct AppController {
 impl AppController {
     fn new(specs: &'static [AppSpec], bus: EventBus) -> Self {
         let mut logs = VecDeque::new();
-        logs.push_back(format!(
+        logs.push_back(crate::tr!(
             "▶ Khởi động Laptop Setup (danh mục {} phần mềm)...",
+            "▶ Starting Laptop Setup ({} apps in the catalog)...",
             specs.len()
         ));
         let items = specs
@@ -127,6 +138,8 @@ impl AppController {
             .collect();
 
         Self {
+            lang: "vi".to_string(),
+            theme: "dark".to_string(),
             items,
             install_queue: VecDeque::new(),
             active_install: None,
@@ -159,7 +172,7 @@ impl AppController {
             targets.push((item.spec, item.custom_dir.clone()));
         }
         if !targets.is_empty() {
-            self.push_log("▶ Đang quét trạng thái toàn bộ phần mềm...".to_string());
+            self.push_log(crate::tr!("▶ Đang quét trạng thái toàn bộ phần mềm...", "▶ Scanning the status of all apps..."));
             scan_all_async(targets, self.bus.clone());
         }
         if !self.self_update.updating {
@@ -197,7 +210,7 @@ impl AppController {
             if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == next_id) {
                 self.active_install = Some(next_id);
                 item.status = DetectionStatus::Installing {
-                    step: "Đang chuẩn bị trình cài đặt...".to_string(),
+                    step: crate::tr!("Đang chuẩn bị trình cài đặt...", "Preparing the installer..."),
                     percent: Some(1),
                 };
                 install_app_async(item.spec, next_dir, self.bus.clone());
@@ -293,8 +306,10 @@ impl AppController {
                 app_id: item.spec.id,
                 name: item.spec.name,
                 category: item.spec.category,
+                category_en: item.spec.category_en,
                 winget_id: item.spec.winget_id,
                 description: item.spec.description,
+                description_en: item.spec.description_en,
                 folder_leaf_name: item.spec.folder_leaf_name,
                 custom_dir: &item.custom_dir,
                 status_kind,
@@ -308,6 +323,8 @@ impl AppController {
         }
 
         let payload = DashboardPayload {
+            lang: &self.lang,
+            theme: &self.theme,
             app_version: APP_VERSION,
             update_available: self.self_update.available,
             update_remote_version: self.self_update.remote_version.as_deref(),
@@ -336,11 +353,45 @@ fn center_window(window: &tao::window::Window) {
     window.set_outer_position(PhysicalPosition::new(x, y));
 }
 
-fn build_html() -> String {
-    INDEX_HTML.replace("/*__THEME_CSS__*/", THEME_CSS)
+fn window_title() -> String {
+    crate::tr!(
+        "Laptop Setup — Quản lý cài đặt phần mềm",
+        "Laptop Setup — Software setup manager"
+    )
+}
+
+fn theme_enum(theme: &str) -> Theme {
+    if theme == "light" {
+        Theme::Light
+    } else {
+        Theme::Dark
+    }
+}
+
+fn theme_background(theme: &str) -> (u8, u8, u8, u8) {
+    if theme == "light" {
+        (250, 250, 250, 255)
+    } else {
+        (9, 9, 11, 255)
+    }
+}
+
+fn build_html(lang: &str, theme: &str) -> String {
+    INDEX_HTML
+        .replace("/*__THEME_CSS__*/", THEME_CSS)
+        .replace("__LANG__", lang)
+        .replace("__THEME__", theme)
 }
 
 pub fn run_gui() {
+    let mut prefs = crate::i18n::load_prefs();
+    let lang = crate::i18n::resolve_lang(&prefs);
+    crate::i18n::set_english(lang == "en");
+    let saved_theme = prefs
+        .theme
+        .as_deref()
+        .and_then(crate::i18n::normalize_theme);
+
     if !is_webview2_installed() {
         if ask_install_webview2() {
             let _ = bootstrap_webview2();
@@ -355,10 +406,10 @@ pub fn run_gui() {
 
     // Created hidden so it can be centered and revealed only once the splash has painted (no flash/jump).
     let window = match WindowBuilder::new()
-        .with_title("Laptop Setup — Quản lý cài đặt phần mềm")
+        .with_title(&window_title())
         .with_inner_size(LogicalSize::new(960.0, 680.0))
         .with_min_inner_size(LogicalSize::new(780.0, 520.0))
-        .with_theme(Some(Theme::Dark))
+        .with_theme(saved_theme.map(theme_enum))
         .with_visible(false)
         .build(&event_loop)
     {
@@ -366,6 +417,14 @@ pub fn run_gui() {
         Err(_) => return,
     };
     center_window(&window);
+    let theme: &'static str = saved_theme.unwrap_or_else(|| {
+        if matches!(window.theme(), Theme::Light) {
+            "light"
+        } else {
+            "dark"
+        }
+    });
+    let init_html = build_html(lang, theme);
     let mut shown = false;
     let show_deadline = Instant::now() + Duration::from_millis(1500);
 
@@ -374,6 +433,8 @@ pub fn run_gui() {
         let _ = wake_proxy.send_event(UserEvent::WorkerWake);
     });
     let mut controller = AppController::new(APPS, bus);
+    controller.lang = lang.to_string();
+    controller.theme = theme.to_string();
 
     // Store WebView2 cache inside %TEMP% so Downloads / release folder stays 100% clean.
     // Fallback to a per-process temp dir if the shared cache dir is locked by another integrity level (e.g. Admin vs User).
@@ -384,9 +445,9 @@ pub fn run_gui() {
     let build_wv = |ctx: &mut WebContext| {
         let ipc_proxy = proxy.clone();
         WebViewBuilder::new_with_web_context(ctx)
-            .with_background_color((9, 9, 11, 255))
+            .with_background_color(theme_background(theme))
             .with_devtools(cfg!(debug_assertions))
-            .with_html(build_html())
+            .with_html(init_html.clone())
             .with_ipc_handler(move |req| {
                 let _ = ipc_proxy.send_event(UserEvent::IpcMessage(req.body().clone()));
             })
@@ -480,7 +541,7 @@ pub fn run_gui() {
                                 .find(|i| i.spec.id == app_id)
                                 .map(|i| (i.spec.name, i.spec.folder_leaf_name));
                             if let Some((app_name, leaf_name)) = target_meta {
-                                let prompt = format!("Chọn thư mục cài đặt {}", app_name);
+                                let prompt = crate::tr!("Chọn thư mục cài đặt {}", "Choose the install folder for {}", app_name);
                                 if let Some(picked) = browse_for_folder(&prompt) {
                                     let normalized =
                                         normalize_selected_install_dir(&picked, leaf_name);
@@ -491,8 +552,9 @@ pub fn run_gui() {
                                     {
                                         item.custom_dir = normalized.clone();
                                     }
-                                    controller.push_log(format!(
+                                    controller.push_log(crate::tr!(
                                         "ℹ [{}] Đã chọn thư mục đích: {}",
+                                        "ℹ [{}] Target folder selected: {}",
                                         app_name, normalized
                                     ));
                                     if let (Ok(id_j), Ok(dir_j)) = (
@@ -514,7 +576,10 @@ pub fn run_gui() {
                         }
                         IpcCommand::BrowseRootDir => {
                             if let Some(picked) = browse_for_folder(
+                                &crate::tr!(
                                 "Chọn thư mục gốc chung cho tất cả ứng dụng (ví dụ C:\\Installers)",
+                                "Choose a common base folder for all apps (for example C:\\Installers)"
+                            ),
                             ) {
                                 let base = picked.trim().trim_end_matches(['\\', '/']).to_string();
                                 if !base.is_empty() {
@@ -529,8 +594,9 @@ pub fn run_gui() {
                                             updates.insert(item.spec.id.to_string(), full);
                                         }
                                     }
-                                    controller.push_log(format!(
-                                        "ℹ Đã đặt thư mục gốc chung: {}\\\\<Tên ứng dụng>",
+                                    controller.push_log(crate::tr!(
+                                        "ℹ Đã đặt thư mục gốc chung: {}\\<Tên ứng dụng>",
+                                        "ℹ Base folder set to: {}\\<App name>",
                                         base
                                     ));
                                     if let Ok(map_json) = serde_json::to_string(&updates) {
@@ -556,8 +622,9 @@ pub fn run_gui() {
                         IpcCommand::InstallBatch { targets } => {
                             let count = targets.len();
                             if count > 0 {
-                                controller.push_log(format!(
+                                controller.push_log(crate::tr!(
                                     "▶ Đã thêm {} ứng dụng vào hàng đợi cài đặt tuần tự...",
+                                    "▶ Added {} apps to the sequential install queue...",
                                     count
                                 ));
                                 for t in targets {
@@ -578,6 +645,25 @@ pub fn run_gui() {
                                     open_folder_in_explorer(install_dir);
                                 }
                             }
+                        }
+                        IpcCommand::SetPrefs { lang, theme } => {
+                            if let Some(l) = lang.as_deref().and_then(crate::i18n::normalize_lang) {
+                                crate::i18n::set_english(l == "en");
+                                controller.lang = l.to_string();
+                                prefs.lang = Some(l.to_string());
+                                window.set_title(&window_title());
+                            }
+                            if let Some(t) = theme.as_deref().and_then(crate::i18n::normalize_theme)
+                            {
+                                controller.theme = t.to_string();
+                                prefs.theme = Some(t.to_string());
+                                window.set_theme(Some(theme_enum(t)));
+                                let _ = webview.set_background_color(theme_background(t));
+                            }
+                            crate::i18n::save_prefs(&prefs);
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
                         IpcCommand::SelfUpdate => {
                             controller.trigger_self_update();
@@ -617,7 +703,7 @@ mod tests {
         ctrl.items[1].status = DetectionStatus::Queued;
         let queued_json = ctrl.to_json();
         assert!(queued_json.contains("\"status_kind\":\"queued\""));
-        let html = build_html();
+        let html = build_html("en", "dark");
         assert!(html.contains("search-input"));
         assert!(html.contains("install_batch"));
     }

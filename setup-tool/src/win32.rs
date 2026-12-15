@@ -65,6 +65,7 @@ struct VS_FIXEDFILEINFO {
 
 #[link(name = "kernel32")]
 extern "system" {
+    pub fn GetUserDefaultLocaleName(lpLocaleName: *mut u16, cchLocaleName: i32) -> i32;
     pub fn GlobalAlloc(uFlags: UINT, dwBytes: usize) -> HGLOBAL;
     pub fn GlobalLock(hMem: HGLOBAL) -> *mut c_void;
     pub fn GlobalUnlock(hMem: HGLOBAL) -> BOOL;
@@ -366,11 +367,28 @@ pub fn is_webview2_installed() -> bool {
     false
 }
 
+/// True when the Windows user locale is Vietnamese (`vi-VN`).
+pub fn system_locale_is_vietnamese() -> bool {
+    let mut buf = [0u16; 85];
+    let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 0 {
+        return false;
+    }
+    from_wide(&buf).to_ascii_lowercase().starts_with("vi")
+}
+
 pub fn ask_install_webview2() -> bool {
-    let msg = to_wide(
-        "Máy Windows này chưa có Microsoft Edge WebView2 Runtime để hiển thị giao diện.\n\nBạn có muốn tự động tải và cài đặt WebView2 (~2 MB) ngay bây giờ không?",
-    );
-    let caption = to_wide("Laptop Setup — Thiếu WebView2 Runtime");
+    let vi = !crate::i18n::is_english();
+    let msg = to_wide(if vi {
+        "Máy Windows này chưa có Microsoft Edge WebView2 Runtime để hiển thị giao diện.\n\nBạn có muốn tự động tải và cài đặt WebView2 (~2 MB) ngay bây giờ không?"
+    } else {
+        "This Windows installation is missing the Microsoft Edge WebView2 Runtime needed to show the interface.\n\nDownload and install WebView2 (~2 MB) now?"
+    });
+    let caption = to_wide(if vi {
+        "Laptop Setup — Thiếu WebView2 Runtime"
+    } else {
+        "Laptop Setup — WebView2 Runtime missing"
+    });
     let ans = unsafe {
         MessageBoxW(
             null_mut(),

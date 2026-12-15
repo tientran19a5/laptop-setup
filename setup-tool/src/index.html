@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="__LANG__" data-theme="__THEME__">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -17,7 +17,7 @@
     </div>
     <div class="splash-title">Laptop Setup</div>
     <div class="splash-bar"></div>
-    <div class="splash-status" id="splash-status">Đang quét hệ thống...</div>
+    <div class="splash-status" id="splash-status"></div>
   </div>
 
   <div class="app-shell">
@@ -33,33 +33,41 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.3.1</span>
-          <span class="brand-subtitle">Bấm vào từng dòng để chỉnh thư mục cài đặt riêng</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.3.2</span>
+          <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
       <div class="topbar-actions">
         <div id="winget-chip" class="chip">
           <span class="chip-dot"></span>
-          <span id="winget-text">Winget: đang kiểm tra</span>
+          <span id="winget-text"></span>
+        </div>
+        <div class="seg" role="group" aria-label="Language">
+          <button class="seg-btn" id="lang-en" data-lang="en" type="button">EN</button>
+          <button class="seg-btn" id="lang-vi" data-lang="vi" type="button">VI</button>
+        </div>
+        <div class="seg" role="group" aria-label="Theme">
+          <button class="seg-btn" id="theme-light" data-theme-pick="light" type="button" data-i18n="themeLight"></button>
+          <button class="seg-btn" id="theme-dark" data-theme-pick="dark" type="button" data-i18n="themeDark"></button>
         </div>
         <button id="btn-refresh" class="btn btn-outline" type="button">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
             <path d="M21 3v5h-5"></path>
           </svg>
-          <span>Quét lại</span>
+          <span data-i18n="rescan"></span>
         </button>
       </div>
     </header>
 
     <div class="update-banner" id="update-banner">
       <div class="update-text">
-        <span id="update-msg">✨ Đã có bản cập nhật Laptop Setup mới trên GitHub</span>
+        <span id="update-msg"></span>
         <span class="update-err" id="update-err"></span>
       </div>
       <div class="update-actions">
-        <button id="btn-self-update" class="btn btn-cobalt btn-sm" type="button">Cập nhật &amp; mở lại ngay</button>
-        <button id="btn-dismiss-update" class="btn btn-ghost" type="button">Ẩn</button>
+        <button id="btn-self-update" class="btn btn-cobalt btn-sm" type="button"></button>
+        <button id="btn-dismiss-update" class="btn btn-ghost" type="button" data-i18n="dismiss"></button>
       </div>
     </div>
 
@@ -70,27 +78,26 @@
             <circle cx="11" cy="11" r="8"></circle>
             <path d="m21 21-4.3-4.3"></path>
           </svg>
-          <input id="search-input" class="search-input" type="text" spellcheck="false"
-            placeholder="Tìm ứng dụng, ID hoặc nhóm..." />
+          <input id="search-input" class="search-input" type="text" spellcheck="false" data-i18n-ph="searchPh" />
           <span class="search-kbd">/</span>
         </div>
 
         <div class="filter-tabs" role="tablist">
-          <button class="filter-tab active" data-filter="all" id="tab-all" type="button">Tất cả (0)</button>
-          <button class="filter-tab" data-filter="missing" id="tab-missing" type="button">Chưa cài (0)</button>
-          <button class="filter-tab" data-filter="installed" id="tab-installed" type="button">Đã cài (0)</button>
+          <button class="filter-tab active" data-filter="all" id="tab-all" type="button"></button>
+          <button class="filter-tab" data-filter="missing" id="tab-missing" type="button"></button>
+          <button class="filter-tab" data-filter="installed" id="tab-installed" type="button"></button>
         </div>
       </div>
 
       <div class="toolbar-right">
-        <button id="btn-root-dir" class="btn btn-outline" type="button" title="Đặt chung thư mục cha cho toàn bộ ứng dụng (ví dụ C:\Installers)">
+        <button id="btn-root-dir" class="btn btn-outline" type="button" data-i18n-title="rootDirTitle">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path>
           </svg>
-          <span>Đổi thư mục gốc...</span>
+          <span data-i18n="rootDir"></span>
         </button>
         <button id="btn-batch-install" class="btn btn-primary" type="button" disabled>
-          <span>Cài đã chọn (0)</span>
+          <span></span>
         </button>
       </div>
     </div>
@@ -98,22 +105,22 @@
     <section class="table-panel">
       <div class="table-head">
         <div class="chk-wrap">
-          <input id="chk-all" class="chk" type="checkbox" title="Chọn / bỏ chọn tất cả đang hiển thị" />
+          <input id="chk-all" class="chk" type="checkbox" data-i18n-title="chkAllTitle" />
         </div>
-        <div>Ứng dụng</div>
-        <div>Phiên bản &amp; Đường dẫn</div>
-        <div>Trạng thái</div>
-        <div class="col-actions">Thao tác</div>
+        <div data-i18n="thApp"></div>
+        <div data-i18n="thInfo"></div>
+        <div data-i18n="thStatus"></div>
+        <div class="col-actions" data-i18n="thActions"></div>
       </div>
       <div class="rows-scroll" id="rows-scroll"></div>
     </section>
 
     <footer class="log-dock" id="log-dock">
       <div class="log-bar" id="log-bar">
-        <span class="log-latest" id="log-latest">▶ Đang khởi động...</span>
+        <span class="log-latest" id="log-latest"></span>
         <div class="log-bar-actions">
-          <button id="btn-copy" class="btn btn-ghost" type="button">Sao chép</button>
-          <button id="btn-toggle-log" class="btn btn-ghost" type="button">Nhật ký ▴</button>
+          <button id="btn-copy" class="btn btn-ghost" type="button"></button>
+          <button id="btn-toggle-log" class="btn btn-ghost" type="button"></button>
         </div>
       </div>
       <div class="log-body" id="log-body"></div>
@@ -123,6 +130,108 @@
 <script>
   const send = (obj) => window.ipc.postMessage(JSON.stringify(obj));
 
+  // ---------------------------------------------------------------- i18n
+  const STR = {
+    vi: {
+      subtitle: 'Bấm vào từng dòng để chỉnh thư mục cài đặt riêng',
+      themeLight: 'Sáng', themeDark: 'Tối',
+      rescan: 'Quét lại', dismiss: 'Ẩn',
+      searchPh: 'Tìm ứng dụng, ID hoặc nhóm...',
+      tabAll: 'Tất cả ({n})', tabMissing: 'Chưa cài ({n})', tabInstalled: 'Đã cài ({n})',
+      rootDir: 'Đổi thư mục gốc...',
+      rootDirTitle: 'Đặt chung thư mục cha cho toàn bộ ứng dụng (ví dụ C:\\Installers)',
+      batch: 'Cài đã chọn ({n})',
+      thApp: 'Ứng dụng', thInfo: 'Phiên bản & Đường dẫn', thStatus: 'Trạng thái', thActions: 'Thao tác',
+      chkAllTitle: 'Chọn / bỏ chọn tất cả đang hiển thị',
+      logStarting: '▶ Đang khởi động...',
+      copy: 'Sao chép', copied: 'Đã sao chép ✓', logBtn: 'Nhật ký ({n})',
+      wingetChecking: 'Winget: đang kiểm tra', wingetDirect: 'Tải trực tiếp',
+      updateMsg: '✨ Đã có phiên bản Laptop Setup mới trên GitHub (v{cur} → {remote})',
+      updateBtn: 'Cập nhật & mở lại ngay', updating: 'Đang tải & cập nhật...',
+      splash: 'Đang quét hệ thống...',
+      chipScanning: 'Đang quét', chipInstalled: 'Đã cài đặt', chipMissing: 'Chưa cài đặt',
+      chipQueued: 'Chờ tới lượt', chipInstalling: 'Đang cài...', chipFailed: 'Thất bại',
+      target: 'Đích: {dir}', targetDefault: 'Đích: Mặc định Windows',
+      queuedInfo: 'Đang xếp hàng chờ cài đặt tuần tự...',
+      installingInfo: 'Đang cài đặt...', failedInfo: 'Cài đặt gặp lỗi', checkingInfo: 'Đang kiểm tra hệ thống...',
+      telVersion: 'Phiên bản', telMethod: 'Nguồn nhận diện', telDir: 'Vị trí đầy đủ',
+      scanned3: 'Đã quét 3 lớp', notFound: 'Chưa phát hiện trên máy', none: 'Chưa có', verified: 'Đã xác thực',
+      installedGeneric: 'Đã cài',
+      dirLabel: 'Thư mục cài đặt:', dirPh: 'Để trống = cài vào đường dẫn mặc định của Windows',
+      browse: 'Chọn...', dirDefault: 'Mặc định', reinstall: 'Cài lại / Cập nhật',
+      openFolder: 'Mở thư mục', install: 'Cài đặt', installingBtn: 'Đang cài...', waitingBtn: 'Đang chờ',
+      empty: 'Không có ứng dụng nào khớp với bộ lọc hiện tại.',
+      errFallback: 'Đã xảy ra lỗi khi cài đặt.',
+      m_registry: 'Windows Registry', m_directory: 'Thư mục cài đặt', m_path: 'Biến môi trường PATH'
+    },
+    en: {
+      subtitle: 'Click a row to set its install folder',
+      themeLight: 'Light', themeDark: 'Dark',
+      rescan: 'Rescan', dismiss: 'Dismiss',
+      searchPh: 'Search apps, IDs or categories...',
+      tabAll: 'All ({n})', tabMissing: 'Missing ({n})', tabInstalled: 'Installed ({n})',
+      rootDir: 'Set base folder...',
+      rootDirTitle: 'Set one parent folder for every app (for example C:\\Installers)',
+      batch: 'Install selected ({n})',
+      thApp: 'App', thInfo: 'Version & Location', thStatus: 'Status', thActions: 'Actions',
+      chkAllTitle: 'Select / clear all visible apps',
+      logStarting: '▶ Starting...',
+      copy: 'Copy', copied: 'Copied ✓', logBtn: 'Log ({n})',
+      wingetChecking: 'Winget: checking', wingetDirect: 'Direct download',
+      updateMsg: '✨ A new Laptop Setup version is available on GitHub (v{cur} → {remote})',
+      updateBtn: 'Update & relaunch', updating: 'Downloading & updating...',
+      splash: 'Scanning your system...',
+      chipScanning: 'Scanning', chipInstalled: 'Installed', chipMissing: 'Not installed',
+      chipQueued: 'Queued', chipInstalling: 'Installing...', chipFailed: 'Failed',
+      target: 'Target: {dir}', targetDefault: 'Target: Windows default',
+      queuedInfo: 'Waiting in the install queue...',
+      installingInfo: 'Installing...', failedInfo: 'Installation failed', checkingInfo: 'Checking your system...',
+      telVersion: 'Version', telMethod: 'Detected via', telDir: 'Full location',
+      scanned3: '3 layers scanned', notFound: 'Not found on this PC', none: 'None', verified: 'Verified',
+      installedGeneric: 'Installed',
+      dirLabel: 'Install folder:', dirPh: 'Leave empty to use the Windows default location',
+      browse: 'Browse...', dirDefault: 'Default', reinstall: 'Reinstall / Update',
+      openFolder: 'Open folder', install: 'Install', installingBtn: 'Installing...', waitingBtn: 'Waiting',
+      empty: 'No apps match the current filter.',
+      errFallback: 'An error occurred during installation.',
+      m_registry: 'Windows Registry', m_directory: 'Install folder', m_path: 'PATH variable'
+    }
+  };
+
+  let curLang = document.documentElement.lang === 'en' ? 'en' : 'vi';
+  let curTheme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+
+  function T(key, vars) {
+    let s = (STR[curLang] && STR[curLang][key]) || STR.en[key] || key;
+    if (vars) for (const k of Object.keys(vars)) s = s.split('{' + k + '}').join(vars[k]);
+    return s;
+  }
+
+  function methodLabel(m) { return STR[curLang]['m_' + m] || m || T('verified'); }
+  function versionLabel(v) { return v === 'unknown' ? T('installedGeneric') : 'v' + v; }
+
+  function applyStaticI18n() {
+    document.documentElement.lang = curLang;
+    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = T(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = T(el.dataset.i18nPh); });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = T(el.dataset.i18nTitle); });
+    document.getElementById('btn-copy').textContent = T('copy');
+    document.querySelectorAll('.seg-btn[data-lang]').forEach((b) => b.classList.toggle('active', b.dataset.lang === curLang));
+    document.querySelectorAll('.seg-btn[data-theme-pick]').forEach((b) => b.classList.toggle('active', b.dataset.themePick === curTheme));
+  }
+
+  function setPrefs(lang, theme) {
+    if (lang) curLang = lang;
+    if (theme) { curTheme = theme; document.documentElement.dataset.theme = theme; }
+    applyStaticI18n();
+    // Row labels are language-dependent: force every row to be rebuilt.
+    document.querySelectorAll('[data-sig]').forEach((el) => delete el.dataset.sig);
+    document.querySelectorAll('.row-item').forEach((el) => { el.dataset.lang = ''; });
+    renderAll();
+    send({ cmd: 'set_prefs', lang: lang || null, theme: theme || null });
+  }
+
+  // ---------------------------------------------------------------- state
   let latestState = { apps: [], logs: [], winget_checked: false, winget_version: null };
   let activeFilter = 'all';
   let searchQuery = '';
@@ -140,11 +249,8 @@
     if (splashDone) return;
     const total = apps.length;
     const scanned = apps.filter((a) => a.status_kind !== 'checking').length;
-    if (total > 0) {
-      document.getElementById('splash-status').textContent =
-        `Đang quét hệ thống... (${scanned}/${total})`;
-    }
-    // Hide once every app is scanned, but keep the splash visible long enough to avoid a flicker.
+    document.getElementById('splash-status').textContent =
+      total > 0 ? `${T('splash')} (${scanned}/${total})` : T('splash');
     if (total > 0 && scanned === total) {
       splashDone = true;
       const wait = Math.max(0, 650 - (performance.now() - splashStart));
@@ -167,6 +273,14 @@
     return `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
     </svg>`;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   function ensureRowDom(app) {
@@ -195,7 +309,7 @@
         <div>
           <div id="chip-${id}" class="chip active">
             <span class="chip-dot"></span>
-            <span id="chip-txt-${id}">Đang quét</span>
+            <span id="chip-txt-${id}"></span>
           </div>
         </div>
         <div class="cell-actions">
@@ -216,15 +330,15 @@
 
         <div class="telemetry-strip">
           <div class="telemetry-cell">
-            <span class="telemetry-label">Phiên bản</span>
+            <span class="telemetry-label" data-role="lbl-ver"></span>
             <span class="telemetry-value" id="tel-ver-${id}">—</span>
           </div>
           <div class="telemetry-cell">
-            <span class="telemetry-label">Nguồn nhận diện</span>
+            <span class="telemetry-label" data-role="lbl-method"></span>
             <span class="telemetry-value" id="tel-method-${id}">—</span>
           </div>
           <div class="telemetry-cell">
-            <span class="telemetry-label">Vị trí đầy đủ</span>
+            <span class="telemetry-label" data-role="lbl-dir"></span>
             <span class="telemetry-value mono" id="tel-dir-${id}">—</span>
           </div>
         </div>
@@ -232,26 +346,23 @@
         <div id="err-${id}" class="error-banner" style="display:none;"></div>
 
         <div class="drawer-dir-row">
-          <label class="drawer-dir-label" for="dir-${id}">Thư mục cài đặt:</label>
-          <input id="dir-${id}" class="text-input" type="text" spellcheck="false"
-            placeholder="Để trống = cài vào đường dẫn mặc định của Windows" />
-          <button id="browse-${id}" class="btn btn-outline btn-sm" type="button">Chọn...</button>
-          <button id="default-${id}" class="btn btn-outline btn-sm" type="button">Mặc định</button>
-          <button id="reinstall-${id}" class="btn btn-outline btn-sm" type="button" style="display:none;">Cài lại / Cập nhật</button>
+          <label class="drawer-dir-label" for="dir-${id}" data-role="lbl-dirinput"></label>
+          <input id="dir-${id}" class="text-input" type="text" spellcheck="false" />
+          <button id="browse-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-browse"></button>
+          <button id="default-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-default"></button>
+          <button id="reinstall-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-reinstall" style="display:none;"></button>
         </div>
       </div>
     `;
 
     document.getElementById('rows-scroll').appendChild(item);
 
-    // Row click toggles drawer
     document.getElementById('sum-' + id).addEventListener('click', () => {
       if (expandedIds.has(id)) expandedIds.delete(id);
       else expandedIds.add(id);
       item.classList.toggle('expanded', expandedIds.has(id));
     });
 
-    // Prevent checkbox & quick-action clicks from toggling drawer
     document.getElementById('chk-wrap-' + id).addEventListener('click', (e) => e.stopPropagation());
     document.getElementById('quick-' + id).addEventListener('click', (e) => e.stopPropagation());
 
@@ -283,11 +394,15 @@
     return item;
   }
 
+  function localized(app, field) {
+    return curLang === 'en' ? (app[field + '_en'] || app[field]) : app[field];
+  }
+
   function matchesFilterAndSearch(app) {
     if (activeFilter === 'missing' && app.status_kind === 'installed') return false;
     if (activeFilter === 'installed' && app.status_kind !== 'installed') return false;
     if (searchQuery) {
-      const hay = (app.name + ' ' + app.winget_id + ' ' + app.category).toLowerCase();
+      const hay = (app.name + ' ' + app.winget_id + ' ' + app.category + ' ' + (app.category_en || '')).toLowerCase();
       if (!hay.includes(searchQuery)) return false;
     }
     return true;
@@ -310,13 +425,12 @@
       chkAll.indeterminate = checkedInVis > 0 && checkedInVis < selectableVis.length;
     }
 
-    // Count valid selected items across all apps
     const validSelected = (latestState.apps || []).filter(
       (a) => selectedIds.has(a.app_id) && a.status_kind !== 'installing' && a.status_kind !== 'queued'
     );
     const batchBtn = document.getElementById('btn-batch-install');
     batchBtn.disabled = validSelected.length === 0;
-    batchBtn.querySelector('span').textContent = `Cài đã chọn (${validSelected.length})`;
+    batchBtn.querySelector('span').textContent = T('batch', { n: validSelected.length });
   }
 
   function gatherCustomDirs() {
@@ -337,13 +451,12 @@
     const upBanner = document.getElementById('update-banner');
     if (s.update_available && !updateDismissed) {
       upBanner.classList.add('visible');
-      const remoteLabel = s.update_remote_version || 'mới nhất';
       document.getElementById('update-msg').textContent =
-        `✨ Đã có phiên bản Laptop Setup mới trên GitHub (v${s.app_version || ''} → ${remoteLabel})`;
+        T('updateMsg', { cur: s.app_version || '', remote: s.update_remote_version || '' });
       document.getElementById('update-err').textContent = s.update_error ? `— ${s.update_error}` : '';
       const upBtn = document.getElementById('btn-self-update');
       upBtn.disabled = !!s.update_in_progress;
-      upBtn.textContent = s.update_in_progress ? 'Đang tải & cập nhật...' : 'Cập nhật & mở lại ngay';
+      upBtn.textContent = s.update_in_progress ? T('updating') : T('updateBtn');
       document.getElementById('btn-dismiss-update').style.display = s.update_in_progress ? 'none' : 'inline-flex';
     } else {
       upBanner.classList.remove('visible');
@@ -353,13 +466,13 @@
     const wgText = document.getElementById('winget-text');
     if (!s.winget_checked) {
       wgChip.className = 'chip';
-      wgText.textContent = 'Winget: đang kiểm tra';
+      wgText.textContent = T('wingetChecking');
     } else if (s.winget_version) {
       wgChip.className = 'chip ready';
       wgText.textContent = 'Winget ' + s.winget_version;
     } else {
       wgChip.className = 'chip warn';
-      wgText.textContent = 'Tải trực tiếp';
+      wgText.textContent = T('wingetDirect');
     }
 
     const apps = s.apps || [];
@@ -373,23 +486,16 @@
       else if (a.status_kind !== 'checking') missingCount++;
       if (a.status_kind === 'checking') anyScanning = true;
 
-      // Auto-select missing apps once their initial scan resolves
       if (!autoCheckDecided.has(a.app_id) && a.status_kind !== 'checking') {
         autoCheckDecided.add(a.app_id);
-        if (a.status_kind === 'not_installed') {
-          selectedIds.add(a.app_id);
-        }
+        if (a.status_kind === 'not_installed') selectedIds.add(a.app_id);
       }
-
-      // Auto-expand row if an installation fails so the user sees the error right away
-      if (a.status_kind === 'failed') {
-        expandedIds.add(a.app_id);
-      }
+      if (a.status_kind === 'failed') expandedIds.add(a.app_id);
     }
 
-    document.getElementById('tab-all').textContent = `Tất cả (${apps.length})`;
-    document.getElementById('tab-missing').textContent = `Chưa cài (${missingCount})`;
-    document.getElementById('tab-installed').textContent = `Đã cài (${installedCount})`;
+    document.getElementById('tab-all').textContent = T('tabAll', { n: apps.length });
+    document.getElementById('tab-missing').textContent = T('tabMissing', { n: missingCount });
+    document.getElementById('tab-installed').textContent = T('tabInstalled', { n: installedCount });
     document.getElementById('btn-refresh').disabled = anyScanning;
 
     let visibleCount = 0;
@@ -399,15 +505,23 @@
       const show = matchesFilterAndSearch(a);
       rowEl.style.display = show ? 'block' : 'none';
       if (show) visibleCount++;
-
       rowEl.classList.toggle('expanded', expandedIds.has(id));
 
       document.getElementById('name-' + id).textContent = a.name;
-      document.getElementById('cat-' + id).textContent = a.category;
-      document.getElementById('desc-' + id).textContent = a.description;
+      document.getElementById('cat-' + id).textContent = localized(a, 'category');
+      document.getElementById('desc-' + id).textContent = localized(a, 'description');
       document.getElementById('pkg-' + id).textContent = a.winget_id;
 
+      rowEl.querySelector('[data-role="lbl-ver"]').textContent = T('telVersion');
+      rowEl.querySelector('[data-role="lbl-method"]').textContent = T('telMethod');
+      rowEl.querySelector('[data-role="lbl-dir"]').textContent = T('telDir');
+      rowEl.querySelector('[data-role="lbl-dirinput"]').textContent = T('dirLabel');
+      rowEl.querySelector('[data-role="btn-browse"]').textContent = T('browse');
+      rowEl.querySelector('[data-role="btn-default"]').textContent = T('dirDefault');
+      rowEl.querySelector('[data-role="btn-reinstall"]').textContent = T('reinstall');
+
       const dirEl = document.getElementById('dir-' + id);
+      dirEl.placeholder = T('dirPh');
       if (!focusedInputs.has(id) && !initializedInputs.has(id)) {
         dirEl.value = a.custom_dir || '';
         initializedInputs.add(id);
@@ -423,11 +537,8 @@
       dirEl.disabled = isLocked;
       document.getElementById('browse-' + id).disabled = isLocked;
       document.getElementById('default-' + id).disabled = isLocked;
+      document.getElementById('reinstall-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
 
-      const reinstallBtn = document.getElementById('reinstall-' + id);
-      reinstallBtn.style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
-
-      // Status chip & Drawer telemetry
       const chipEl = document.getElementById('chip-' + id);
       const chipTxt = document.getElementById('chip-txt-' + id);
       const infoEl = document.getElementById('info-' + id);
@@ -439,68 +550,62 @@
 
       if (a.status_kind === 'installed') {
         chipEl.className = 'chip ready';
-        chipTxt.textContent = 'Đã cài đặt';
+        chipTxt.textContent = T('chipInstalled');
         infoEl.innerHTML = `<div class="info-main">
-          <span class="ver-tag">v${escapeHtml(a.version || '')}</span>
+          <span class="ver-tag">${escapeHtml(versionLabel(a.version || ''))}</span>
           <span class="path-preview" title="${escapeHtml(a.install_dir || '')}">${escapeHtml(a.install_dir || '')}</span>
         </div>`;
-        telVer.textContent = 'v' + (a.version || '');
+        telVer.textContent = versionLabel(a.version || '');
         telVer.className = 'telemetry-value';
-        telMethod.textContent = a.method || 'Đã xác thực';
+        telMethod.textContent = methodLabel(a.method);
         telMethod.className = 'telemetry-value';
         telDir.textContent = a.install_dir || '—';
         telDir.title = a.install_dir || '';
         telDir.className = 'telemetry-value mono';
       } else if (a.status_kind === 'not_installed') {
         chipEl.className = 'chip warn';
-        chipTxt.textContent = 'Chưa cài đặt';
-        const targetPreview = dirEl.value.trim() ? `Đích: ${dirEl.value.trim()}` : 'Đích: Mặc định Windows';
+        chipTxt.textContent = T('chipMissing');
+        const targetPreview = dirEl.value.trim() ? T('target', { dir: dirEl.value.trim() }) : T('targetDefault');
         infoEl.innerHTML = `<div class="info-main">
           <span class="path-preview muted" title="${escapeHtml(targetPreview)}">${escapeHtml(targetPreview)}</span>
         </div>`;
-        telVer.textContent = 'Chưa có';
+        telVer.textContent = T('none');
         telVer.className = 'telemetry-value muted';
-        telMethod.textContent = 'Đã quét 3 lớp';
+        telMethod.textContent = T('scanned3');
         telMethod.className = 'telemetry-value muted';
-        telDir.textContent = 'Chưa phát hiện trên máy';
+        telDir.textContent = T('notFound');
         telDir.className = 'telemetry-value muted';
       } else if (a.status_kind === 'queued') {
         chipEl.className = 'chip queued';
-        chipTxt.textContent = 'Chờ tới lượt';
-        infoEl.innerHTML = `<div class="info-main">
-          <span class="path-preview muted">Đang xếp hàng chờ cài đặt tuần tự...</span>
-        </div>`;
+        chipTxt.textContent = T('chipQueued');
+        infoEl.innerHTML = `<div class="info-main"><span class="path-preview muted">${escapeHtml(T('queuedInfo'))}</span></div>`;
       } else if (a.status_kind === 'installing') {
         chipEl.className = 'chip active';
-        chipTxt.textContent = 'Đang cài...';
+        chipTxt.textContent = T('chipInstalling');
         const pctLabel = typeof a.percent === 'number' ? `${a.percent}%` : '';
         const barHtml = typeof a.percent === 'number'
           ? `<div class="progress-fill" style="width:${a.percent}%"></div>`
           : `<div class="progress-indeterminate"></div>`;
         infoEl.innerHTML = `
           <div class="inline-prog-meta">
-            <span>${escapeHtml(a.step_text || 'Đang cài đặt...')}</span>
+            <span>${escapeHtml(a.step_text || T('installingInfo'))}</span>
             <span>${pctLabel}</span>
           </div>
-          <div class="progress-track">${barHtml}</div>
-        `;
+          <div class="progress-track">${barHtml}</div>`;
       } else if (a.status_kind === 'failed') {
         chipEl.className = 'chip danger';
-        chipTxt.textContent = 'Thất bại';
-        infoEl.innerHTML = `<div class="info-main">
-          <span class="path-preview err">${escapeHtml(a.error_text || 'Cài đặt gặp lỗi')}</span>
-        </div>`;
+        chipTxt.textContent = T('chipFailed');
+        infoEl.innerHTML = `<div class="info-main"><span class="path-preview err">${escapeHtml(a.error_text || T('failedInfo'))}</span></div>`;
         errBox.style.display = 'block';
-        errBox.textContent = a.error_text || 'Đã xảy ra lỗi khi cài đặt.';
+        errBox.textContent = a.error_text || T('errFallback');
       } else {
         chipEl.className = 'chip active';
-        chipTxt.textContent = 'Đang quét...';
-        infoEl.innerHTML = `<div class="info-main"><span class="path-preview muted">Đang kiểm tra hệ thống...</span></div>`;
+        chipTxt.textContent = T('chipScanning');
+        infoEl.innerHTML = `<div class="info-main"><span class="path-preview muted">${escapeHtml(T('checkingInfo'))}</span></div>`;
       }
 
-      // Quick row button
       const quickWrap = document.getElementById('quick-' + id);
-      const sig = a.status_kind;
+      const sig = a.status_kind + ':' + curLang;
       if (quickWrap.dataset.sig !== sig) {
         quickWrap.dataset.sig = sig;
         quickWrap.innerHTML = '';
@@ -508,19 +613,19 @@
         btn.type = 'button';
         if (a.status_kind === 'installed') {
           btn.className = 'btn btn-outline btn-sm';
-          btn.textContent = 'Mở thư mục';
+          btn.textContent = T('openFolder');
           btn.onclick = () => send({ cmd: 'open_dir', app_id: id });
         } else {
           btn.className = 'btn btn-cobalt btn-sm';
           btn.disabled = isBusy;
-          btn.textContent = a.status_kind === 'installing' ? 'Đang cài...' : (a.status_kind === 'queued' ? 'Đang chờ' : 'Cài đặt');
+          btn.textContent = a.status_kind === 'installing' ? T('installingBtn')
+            : (a.status_kind === 'queued' ? T('waitingBtn') : T('install'));
           btn.onclick = () => send({ cmd: 'install', app_id: id, custom_dir: dirEl.value });
         }
         quickWrap.appendChild(btn);
       }
     }
 
-    // Empty search/filter notice
     let emptyEl = document.getElementById('empty-state');
     if (visibleCount === 0 && apps.length > 0) {
       if (!emptyEl) {
@@ -530,51 +635,39 @@
         document.getElementById('rows-scroll').appendChild(emptyEl);
       }
       emptyEl.style.display = 'block';
-      emptyEl.textContent = 'Không có ứng dụng nào khớp với bộ lọc hiện tại.';
+      emptyEl.textContent = T('empty');
     } else if (emptyEl) {
       emptyEl.style.display = 'none';
     }
 
     syncSelectionControls();
 
-    // Logs
-    if (Array.isArray(s.logs) && s.logs.length > 0) {
-      document.getElementById('log-latest').textContent = s.logs[s.logs.length - 1];
-      const dockOpen = document.getElementById('log-dock').classList.contains('open');
-      document.getElementById('btn-toggle-log').textContent =
-        `Nhật ký (${s.logs.length}) ${dockOpen ? '▾' : '▴'}`;
+    const logs = Array.isArray(s.logs) ? s.logs : [];
+    document.getElementById('log-latest').textContent = logs.length ? logs[logs.length - 1] : T('logStarting');
+    const dockOpen = document.getElementById('log-dock').classList.contains('open');
+    document.getElementById('btn-toggle-log').textContent =
+      `${T('logBtn', { n: logs.length })} ${dockOpen ? '▾' : '▴'}`;
 
-      if (s.logs.length !== lastLogCount) {
-        lastLogCount = s.logs.length;
-        const logBody = document.getElementById('log-body');
-        logBody.innerHTML = '';
-        for (const line of s.logs) {
-          const div = document.createElement('div');
-          let cls = 'log-line';
-          if (line.startsWith('✔')) cls += ' ok';
-          else if (line.startsWith('⚠')) cls += ' warn';
-          else if (line.startsWith('✖')) cls += ' err';
-          div.className = cls;
-          div.textContent = line;
-          logBody.appendChild(div);
-        }
-        logBody.scrollTop = logBody.scrollHeight;
+    if (logs.length > 0 && logs.length !== lastLogCount) {
+      lastLogCount = logs.length;
+      const logBody = document.getElementById('log-body');
+      logBody.innerHTML = '';
+      for (const line of logs) {
+        const div = document.createElement('div');
+        let cls = 'log-line';
+        if (line.startsWith('✔')) cls += ' ok';
+        else if (line.startsWith('⚠')) cls += ' warn';
+        else if (line.startsWith('✖')) cls += ' err';
+        div.className = cls;
+        div.textContent = line;
+        logBody.appendChild(div);
       }
+      logBody.scrollTop = logBody.scrollHeight;
     }
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  // Event bindings
-  document.getElementById('btn-self-update').addEventListener('click', () => {
-    send({ cmd: 'self_update' });
-  });
+  // ---------------------------------------------------------------- events
+  document.getElementById('btn-self-update').addEventListener('click', () => send({ cmd: 'self_update' }));
 
   document.getElementById('btn-dismiss-update').addEventListener('click', () => {
     updateDismissed = true;
@@ -586,24 +679,17 @@
     send({ cmd: 'refresh_all', custom_dirs: gatherCustomDirs() });
   });
 
-  document.getElementById('btn-root-dir').addEventListener('click', () => {
-    send({ cmd: 'browse_root_dir' });
-  });
+  document.getElementById('btn-root-dir').addEventListener('click', () => send({ cmd: 'browse_root_dir' }));
 
   document.getElementById('btn-batch-install').addEventListener('click', () => {
     const targets = [];
     for (const a of (latestState.apps || [])) {
       if (selectedIds.has(a.app_id) && a.status_kind !== 'installing' && a.status_kind !== 'queued') {
         const dirEl = document.getElementById('dir-' + a.app_id);
-        targets.push({
-          app_id: a.app_id,
-          custom_dir: dirEl ? dirEl.value : (a.custom_dir || '')
-        });
+        targets.push({ app_id: a.app_id, custom_dir: dirEl ? dirEl.value : (a.custom_dir || '') });
       }
     }
-    if (targets.length > 0) {
-      send({ cmd: 'install_batch', targets });
-    }
+    if (targets.length > 0) send({ cmd: 'install_batch', targets });
   });
 
   document.getElementById('chk-all').addEventListener('change', (e) => {
@@ -625,6 +711,11 @@
     });
   });
 
+  document.querySelectorAll('.seg-btn[data-lang]').forEach((b) =>
+    b.addEventListener('click', () => { if (b.dataset.lang !== curLang) setPrefs(b.dataset.lang, null); }));
+  document.querySelectorAll('.seg-btn[data-theme-pick]').forEach((b) =>
+    b.addEventListener('click', () => { if (b.dataset.themePick !== curTheme) setPrefs(null, b.dataset.themePick); }));
+
   const searchEl = document.getElementById('search-input');
   searchEl.addEventListener('input', () => {
     searchQuery = searchEl.value.trim().toLowerCase();
@@ -641,10 +732,9 @@
 
   document.getElementById('log-bar').addEventListener('click', () => {
     const dock = document.getElementById('log-dock');
-    const isOpen = dock.classList.toggle('open');
-    document.getElementById('btn-toggle-log').textContent =
-      `Nhật ký (${(latestState.logs || []).length}) ${isOpen ? '▾' : '▴'}`;
-    if (isOpen) {
+    dock.classList.toggle('open');
+    renderAll();
+    if (dock.classList.contains('open')) {
       const logBody = document.getElementById('log-body');
       logBody.scrollTop = logBody.scrollHeight;
     }
@@ -654,8 +744,8 @@
     e.stopPropagation();
     send({ cmd: 'copy_logs' });
     const btn = e.currentTarget;
-    btn.textContent = 'Đã sao chép ✓';
-    setTimeout(() => { btn.textContent = 'Sao chép'; }, 1400);
+    btn.textContent = T('copied');
+    setTimeout(() => { btn.textContent = T('copy'); }, 1400);
   });
 
   window.__setCustomDir = (appId, val) => {
@@ -683,6 +773,9 @@
     renderAll();
   };
 
+  applyStaticI18n();
+  document.getElementById('splash-status').textContent = T('splash');
+  document.getElementById('log-latest').textContent = T('logStarting');
   window.addEventListener('DOMContentLoaded', () => {
     send({ cmd: 'ready' });
   });

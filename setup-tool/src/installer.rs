@@ -76,7 +76,7 @@ pub fn sanitize_custom_dir(raw: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     if trimmed.contains('"') {
-        return Err("Đường dẫn cài đặt không được chứa dấu ngoặc kép (\").".to_string());
+        return Err(crate::tr!("Đường dẫn cài đặt không được chứa dấu ngoặc kép (\").", "The install path must not contain double quotes (\")."));
     }
     Ok(Some(trimmed.trim_end_matches(['\\', '/']).to_string()))
 }
@@ -189,14 +189,16 @@ pub fn scan_all_async(targets: Vec<(&'static AppSpec, String)>, bus: EventBus) {
                     method,
                     ..
                 } => {
-                    bus.push(WorkerEvent::Log(format!(
+                    bus.push(WorkerEvent::Log(crate::tr!(
                         "✔ Đã phát hiện {} v{} ({}) tại {}",
-                        spec.name, version, method, install_dir
+                        "✔ Detected {} v{} ({}) at {}",
+                        spec.name, crate::i18n::version_label(version), crate::i18n::method_label(method), install_dir
                     )));
                 }
                 DetectionStatus::NotInstalled => {
-                    bus.push(WorkerEvent::Log(format!(
+                    bus.push(WorkerEvent::Log(crate::tr!(
                         "○ Chưa phát hiện {} trên máy này.",
+                        "○ {} was not found on this PC.",
                         spec.name
                     )));
                 }
@@ -238,12 +240,13 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
             bus.push(WorkerEvent::StatusUpdated {
                 app_id: spec.id.to_string(),
                 status: DetectionStatus::Installing {
-                    step: "Đang tải & cài đặt qua Winget (--source winget)...".to_string(),
+                    step: crate::tr!("Đang tải & cài đặt qua Winget (--source winget)...", "Downloading & installing via Winget (--source winget)..."),
                     percent: None,
                 },
             });
-            bus.push(WorkerEvent::Log(format!(
+            bus.push(WorkerEvent::Log(crate::tr!(
                 "▶ Đang cài đặt {} qua Winget ({})...",
+                "▶ Installing {} via Winget ({})...",
                 spec.name, spec.winget_id
             )));
 
@@ -323,8 +326,9 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 let exit_status = child.wait();
                 let verified = detect_app(spec, dir_hint);
                 if verified.is_installed() {
-                    bus.push(WorkerEvent::Log(format!(
+                    bus.push(WorkerEvent::Log(crate::tr!(
                         "✔ Cài đặt hoàn tất {} qua Winget!",
+                        "✔ {} installed via Winget!",
                         spec.name
                     )));
                     bus.push(WorkerEvent::InstallFinished {
@@ -337,22 +341,24 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 let code_note = exit_status
                     .ok()
                     .and_then(|s| s.code())
-                    .map(|c| format!(" (mã thoát: 0x{:X})", c as u32))
+                    .map(|c| crate::tr!(" (mã thoát: 0x{:X})", " (exit code: 0x{:X})", c as u32))
                     .unwrap_or_default();
-                bus.push(WorkerEvent::Log(format!(
+                bus.push(WorkerEvent::Log(crate::tr!(
                     "⚠ Winget chưa hoàn tất{}, tự động chuyển sang tải trực tiếp gói cài đặt...",
+                    "⚠ Winget did not finish{}, falling back to a direct download...",
                     code_note
                 )));
             } else {
-                bus.push(WorkerEvent::Log(
-                    "⚠ Không gọi được Winget, tự động chuyển sang tải trực tiếp...".to_string(),
-                ));
+                bus.push(WorkerEvent::Log(crate::tr!(
+                    "⚠ Không gọi được Winget, tự động chuyển sang tải trực tiếp...",
+                    "⚠ Could not run Winget, falling back to a direct download..."
+                )));
             }
         } else {
-            bus.push(WorkerEvent::Log(
-                "ℹ Máy chưa có Winget, tự động tải bộ cài trực tiếp từ nguồn chính chủ..."
-                    .to_string(),
-            ));
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "ℹ Máy chưa có Winget, tự động tải bộ cài trực tiếp từ nguồn chính chủ...",
+                "ℹ Winget is not available, downloading the installer directly from the official source..."
+            )));
         }
 
         // Attempt 2: Resilient Multi-Mirror Direct Download
@@ -361,7 +367,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
             bus.push(WorkerEvent::StatusUpdated {
                 app_id: spec.id.to_string(),
                 status: DetectionStatus::Installing {
-                    step: "Đang lấy link bản phát hành mới nhất từ GitHub...".to_string(),
+                    step: crate::tr!("Đang lấy link bản phát hành mới nhất từ GitHub...", "Resolving the latest release from GitHub..."),
                     percent: Some(2),
                 },
             });
@@ -381,7 +387,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
         if let Err(err) =
             download_file_with_progress(spec.id, &candidate_urls, &temp_path, &bus)
         {
-            let msg = format!("Tải bộ cài thất bại: {}", err);
+            let msg = crate::tr!("Tải bộ cài thất bại: {}", "Installer download failed: {}", err);
             bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, msg)));
             bus.push(WorkerEvent::InstallFinished {
                 app_id: spec.id.to_string(),
@@ -393,12 +399,13 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
         bus.push(WorkerEvent::StatusUpdated {
             app_id: spec.id.to_string(),
             status: DetectionStatus::Installing {
-                step: "Đang giải nén & cài đặt ngầm (Silent Install)...".to_string(),
+                step: crate::tr!("Đang giải nén & cài đặt ngầm (Silent Install)...", "Running the silent installer..."),
                 percent: Some(95),
             },
         });
-        bus.push(WorkerEvent::Log(format!(
+        bus.push(WorkerEvent::Log(crate::tr!(
             "▶ Đang chạy trình cài đặt ngầm cho {}...",
+            "▶ Running the silent installer for {}...",
             spec.name
         )));
 
@@ -429,8 +436,9 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
             Ok(out) => {
                 let verified = detect_app(spec, dir_hint);
                 if verified.is_installed() {
-                    bus.push(WorkerEvent::Log(format!(
+                    bus.push(WorkerEvent::Log(crate::tr!(
                         "✔ Đã cài đặt thành công {}!",
+                        "✔ {} installed successfully!",
                         spec.name
                     )));
                     bus.push(WorkerEvent::InstallFinished {
@@ -438,8 +446,9 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                         status: verified,
                     });
                 } else {
-                    let msg = format!(
+                    let msg = crate::tr!(
                         "Trình cài đặt kết thúc (mã {:?}) nhưng chưa phát hiện được {}",
+                        "The installer finished (code {:?}) but {} was not detected",
                         out.status.code(),
                         spec.name
                     );
@@ -451,7 +460,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 }
             }
             Err(e) => {
-                let msg = format!("Không thể khởi chạy bộ cài: {}", e);
+                let msg = crate::tr!("Không thể khởi chạy bộ cài: {}", "Could not start the installer: {}", e);
                 bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
                 bus.push(WorkerEvent::InstallFinished {
                     app_id: spec.id.to_string(),
@@ -497,8 +506,9 @@ fn download_file_with_progress(
 
     for (idx, url) in urls.iter().enumerate() {
         let _ = fs::remove_file(dest);
-        bus.push(WorkerEvent::Log(format!(
+        bus.push(WorkerEvent::Log(crate::tr!(
             "▶ Đang tải trực tiếp (nguồn {}/{}): {}",
+            "▶ Downloading directly (source {}/{}): {}",
             idx + 1,
             urls.len(),
             url
@@ -506,7 +516,7 @@ fn download_file_with_progress(
         bus.push(WorkerEvent::StatusUpdated {
             app_id: app_id.to_string(),
             status: DetectionStatus::Installing {
-                step: "Đang kết nối tới máy chủ tải xuống...".to_string(),
+                step: crate::tr!("Đang kết nối tới máy chủ tải xuống...", "Connecting to the download server..."),
                 percent: Some(3),
             },
         });
@@ -548,8 +558,9 @@ fn download_file_with_progress(
                             bus.push(WorkerEvent::StatusUpdated {
                                 app_id: app_id.to_string(),
                                 status: DetectionStatus::Installing {
-                                    step: format!(
+                                    step: crate::tr!(
                                         "Đang tải bộ cài: {:.1} MB / {:.1} MB",
+                                        "Downloading installer: {:.1} MB / {:.1} MB",
                                         cur_mb, total_mb
                                     ),
                                     percent: Some(pct),
@@ -567,8 +578,9 @@ fn download_file_with_progress(
                 if out.status.success() && is_valid_installer_file(dest) {
                     let final_mb =
                         fs::metadata(dest).map(|m| m.len()).unwrap_or(0) as f64 / 1_048_576.0;
-                    bus.push(WorkerEvent::Log(format!(
+                    bus.push(WorkerEvent::Log(crate::tr!(
                         "✔ Tải hoàn tất bộ cài ({:.1} MB).",
+                        "✔ Installer downloaded ({:.1} MB).",
                         final_mb
                     )));
                     return Ok(());
@@ -587,7 +599,7 @@ fn download_file_with_progress(
         bus.push(WorkerEvent::StatusUpdated {
             app_id: app_id.to_string(),
             status: DetectionStatus::Installing {
-                step: "Đang tải dự phòng qua PowerShell...".to_string(),
+                step: crate::tr!("Đang tải dự phòng qua PowerShell...", "Retrying the download via PowerShell..."),
                 percent: None,
             },
         });
@@ -614,7 +626,7 @@ fn download_file_with_progress(
     Err(errors
         .last()
         .cloned()
-        .unwrap_or_else(|| "Không thể kết nối tới máy chủ tải xuống (kiểm tra DNS / mạng).".to_string()))
+        .unwrap_or_else(|| crate::tr!("Không thể kết nối tới máy chủ tải xuống (kiểm tra DNS / mạng).", "Could not reach the download server (check DNS / network).")))
 }
 
 pub fn bootstrap_webview2() -> bool {

@@ -2,6 +2,7 @@
 
 mod catalog;
 mod detector;
+mod i18n;
 mod installer;
 mod ui;
 mod updater;

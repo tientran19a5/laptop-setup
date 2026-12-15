@@ -151,7 +151,7 @@ fn verify_install_dir(dir: &Path, spec: &AppSpec) -> Option<(String, String, Str
                     .find(|p| p.is_file())
                     .and_then(|p| run_cli_version(&p))
             })
-            .unwrap_or_else(|| "Đã cài".to_string());
+            .unwrap_or_else(|| "unknown".to_string());
 
         return Some((
             ver,
@@ -243,7 +243,7 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
 
             if let Some(dir) = candidate_dir {
                 if let Some((ver, install_dir, exe_path)) = verify_install_dir(&dir, spec) {
-                    let final_ver = if ver == "Đã cài" {
+                    let final_ver = if ver == "unknown" {
                         reg_read_string(root, subkey, "DisplayVersion").unwrap_or(ver)
                     } else {
                         ver
@@ -252,7 +252,7 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
                         version: final_ver,
                         install_dir,
                         exe_path,
-                        method: "Windows Registry".into(),
+                        method: "registry".into(),
                     };
                 }
             }
@@ -285,7 +285,7 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
                 version: ver,
                 install_dir,
                 exe_path,
-                method: "Thư mục cài đặt".into(),
+                method: "directory".into(),
             };
         }
     }
@@ -319,7 +319,7 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
                     version: ver,
                     install_dir,
                     exe_path,
-                    method: "Biến môi trường PATH".into(),
+                    method: "path".into(),
                 };
             }
             if has_cli {
@@ -333,7 +333,7 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
                         version: ver,
                         install_dir: root_candidate.to_string_lossy().to_string(),
                         exe_path: shim.to_string_lossy().to_string(),
-                        method: "Biến môi trường PATH".into(),
+                        method: "path".into(),
                     };
                 }
             }

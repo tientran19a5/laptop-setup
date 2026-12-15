@@ -267,8 +267,9 @@ pub fn check_self_update_async(bus: EventBus) {
         if let Some(ref r_ver) = remote_ver {
             if let Some(r_sem) = parse_semver(r_ver) {
                 if r_sem > local_sem {
-                    bus.push(WorkerEvent::Log(format!(
+                    bus.push(WorkerEvent::Log(crate::tr!(
                         "✨ Phát hiện bản cập nhật Laptop Setup mới trên GitHub: v{} (hiện tại: v{})",
+                        "✨ A new Laptop Setup version is available on GitHub: v{} (current: v{})",
                         r_ver, APP_VERSION
                     )));
                     bus.push(WorkerEvent::SelfUpdateAvailable {
@@ -295,10 +296,11 @@ pub fn check_self_update_async(bus: EventBus) {
             if let Some(remote_sha) = extract_json_string_field(&api_json, "sha") {
                 if remote_sha.len() == 40 && !remote_sha.eq_ignore_ascii_case(&local_sha) {
                     let label = remote_ver
-                        .map(|v| format!("v{} (build mới)", v))
-                        .unwrap_or_else(|| "bản mới nhất".to_string());
-                    bus.push(WorkerEvent::Log(format!(
+                        .map(|v| crate::tr!("v{} (build mới)", "v{} (new build)", v))
+                        .unwrap_or_else(|| crate::tr!("bản mới nhất", "latest"));
+                    bus.push(WorkerEvent::Log(crate::tr!(
                         "✨ Đã có bản build Laptop Setup mới trên GitHub ({})",
+                        "✨ A new Laptop Setup build is available on GitHub ({})",
                         label
                     )));
                     bus.push(WorkerEvent::SelfUpdateAvailable {
@@ -322,8 +324,9 @@ pub fn perform_self_update_async(bus: EventBus) {
         let cur_exe = match std::env::current_exe() {
             Ok(p) => p,
             Err(e) => {
-                bus.push(WorkerEvent::SelfUpdateFailed(format!(
+                bus.push(WorkerEvent::SelfUpdateFailed(crate::tr!(
                     "Không xác định được đường dẫn file hiện tại: {}",
+                    "Could not determine the path of the running file: {}",
                     e
                 )));
                 return;
@@ -334,9 +337,10 @@ pub fn perform_self_update_async(bus: EventBus) {
         let old_exe = old_backup_path(&cur_exe);
         let _ = fs::remove_file(&new_exe);
 
-        bus.push(WorkerEvent::Log(
-            "▶ Đang tải bản Laptop Setup mới nhất từ GitHub...".to_string(),
-        ));
+        bus.push(WorkerEvent::Log(crate::tr!(
+            "▶ Đang tải bản Laptop Setup mới nhất từ GitHub...",
+            "▶ Downloading the latest Laptop Setup from GitHub..."
+        )));
 
         let new_str = new_exe.to_string_lossy().to_string();
         let mut downloaded = false;
@@ -387,8 +391,10 @@ pub fn perform_self_update_async(bus: EventBus) {
         }
 
         if !downloaded {
-            let msg = "Không tải được file cập nhật hợp lệ từ GitHub (kiểm tra kết nối mạng)."
-                .to_string();
+            let msg = crate::tr!(
+                "Không tải được file cập nhật hợp lệ từ GitHub (kiểm tra kết nối mạng).",
+                "Could not download a valid update from GitHub (check your network connection)."
+            );
             bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
             bus.push(WorkerEvent::SelfUpdateFailed(msg));
             return;
@@ -398,7 +404,7 @@ pub fn perform_self_update_async(bus: EventBus) {
         let _ = fs::remove_file(&old_exe);
         if let Err(e) = fs::rename(&cur_exe, &old_exe) {
             let _ = fs::remove_file(&new_exe);
-            let msg = format!("Không thể tráo file đang chạy: {}", e);
+            let msg = crate::tr!("Không thể tráo file đang chạy: {}", "Could not replace the running file: {}", e);
             bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
             bus.push(WorkerEvent::SelfUpdateFailed(msg));
             return;
@@ -408,15 +414,16 @@ pub fn perform_self_update_async(bus: EventBus) {
             // Rollback immediately so user never loses their executable
             let _ = fs::rename(&old_exe, &cur_exe);
             let _ = fs::remove_file(&new_exe);
-            let msg = format!("Không thể ghi file mới: {}", e);
+            let msg = crate::tr!("Không thể ghi file mới: {}", "Could not write the new file: {}", e);
             bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
             bus.push(WorkerEvent::SelfUpdateFailed(msg));
             return;
         }
 
-        bus.push(WorkerEvent::Log(
-            "✔ Cập nhật hoàn tất! Đang khởi động lại phiên bản mới...".to_string(),
-        ));
+        bus.push(WorkerEvent::Log(crate::tr!(
+            "✔ Cập nhật hoàn tất! Đang khởi động lại phiên bản mới...",
+            "✔ Update complete! Restarting into the new version..."
+        )));
 
         let _ = Command::new(&cur_exe).spawn();
         std::thread::sleep(Duration::from_millis(150));
