@@ -1,0 +1,66 @@
+#![allow(dead_code)]
+
+#[derive(Debug, Clone, Copy)]
+pub enum InstallerKind {
+    InnoSetup { merge_tasks: &'static str },
+    StandardSilent { extra_args: &'static [&'static str] },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AppSpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub publisher: &'static str,
+    pub category: &'static str,
+    pub description: &'static str,
+    pub winget_id: &'static str,
+    pub default_custom_dir: &'static str,
+    pub folder_leaf_name: &'static str,
+    pub uninstall_reg_subkeys: &'static [&'static str],
+    pub standard_dirs: &'static [&'static str],
+    pub exe_rel_path: &'static str,
+    pub cli_shim_rel_paths: &'static [&'static str],
+    pub cli_cmd: &'static str,
+    pub package_json_rel_path: Option<&'static str>,
+    pub direct_download_url: &'static str,
+    pub installer_filename: &'static str,
+    pub installer_kind: InstallerKind,
+}
+
+pub const APPS: &[AppSpec] = &[AppSpec {
+    id: "vscode",
+    name: "Visual Studio Code",
+    publisher: "Microsoft",
+    category: "Công cụ lập trình",
+    description: "Trình soạn thảo mã nguồn nhẹ, mạnh mẽ. Tự động cấu hình PATH & menu chuột phải Open with Code.",
+    winget_id: "Microsoft.VisualStudioCode",
+    default_custom_dir: r"C:\Resources\Applications\Microsoft VS Code",
+    folder_leaf_name: "Microsoft VS Code",
+    uninstall_reg_subkeys: &[
+        // User x64
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1",
+        // System x64
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{EA457B21-F73E-494C-ACAB-524FDE069978}_is1",
+        // User ARM64
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D628A17A-9713-46BF-8D57-E671B46A741E}_is1",
+        // User x86
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{F8A2A208-72B3-4D61-95FC-8A65D340689B}_is1",
+        // System x86
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{1287CAD5-7C8D-410D-88B9-0D1EE4A83FF2}_is1",
+    ],
+    standard_dirs: &[
+        r"C:\Resources\Applications\Microsoft VS Code",
+        r"%LOCALAPPDATA%\Programs\Microsoft VS Code",
+        r"%ProgramFiles%\Microsoft VS Code",
+        r"%ProgramFiles(x86)%\Microsoft VS Code",
+    ],
+    exe_rel_path: "Code.exe",
+    cli_shim_rel_paths: &[r"bin\code.cmd", "code.cmd"],
+    cli_cmd: "code.cmd",
+    package_json_rel_path: Some(r"resources\app\package.json"),
+    direct_download_url: "https://update.code.visualstudio.com/latest/win32-x64-user/stable",
+    installer_filename: "VSCodeUserSetup-x64.exe",
+    installer_kind: InstallerKind::InnoSetup {
+        merge_tasks: "!runcode,addcontextmenufiles,addcontextmenufolders,associatewithfiles,addtopath",
+    },
+}];

@@ -1,0 +1,3 @@
+/setup-tool/target/
+!release/
+!release/*.exe
