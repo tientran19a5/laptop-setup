@@ -34,7 +34,9 @@ Download and run directly on Windows 10/11. No external runtime or installer req
 
 - `release/laptop-setup.exe` — Prebuilt standalone release binary.
 - `setup-tool/` — Rust source (`tao` + `wry` WebView2 frontend, Win32 FFI detection/self-update backend).
+- `.github/workflows/release.yml` — Automated Windows x64 build, SignPath signing, and GitHub Release pipeline.
 - `settings.json`, `custom.css` — Personal Visual Studio Code configuration and styling.
+- `LICENSE` — [MIT License](LICENSE).
 
 ## Adding Applications & Building
 
@@ -47,3 +49,13 @@ cargo test --manifest-path setup-tool/Cargo.toml
 cargo build --release --manifest-path setup-tool/Cargo.toml
 Copy-Item setup-tool\target\release\laptop-setup.exe release\laptop-setup.exe -Force
 ```
+
+## Code Signing Policy & Privacy
+
+- **Code Signing**: Free code signing for official CI releases is intended to be provided by [SignPath.io](https://signpath.io/), with certificates issued by the [SignPath Foundation](https://signpath.org/).
+- **Team Roles**: Repository administration, code review, and release approval are managed by `@tientran19a5`.
+- **Privacy**: This program does not collect telemetry or transfer personal data to any external server. Network requests are only performed to check for repository updates on GitHub or to download official software installers requested by the user.
+
+## License
+
+Licensed under the [MIT License](LICENSE).

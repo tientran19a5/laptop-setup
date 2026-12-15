@@ -1,0 +1,103 @@
+name: Build and Release Laptop Setup
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Windows x64 Binary
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: setup-tool -> target
+
+      - name: Run unit tests
+        run: cargo test --manifest-path setup-tool/Cargo.toml
+
+      - name: Build release binary
+        run: cargo build --release --manifest-path setup-tool/Cargo.toml
+
+      - name: Stage unsigned binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item setup-tool/target/release/laptop-setup.exe dist/laptop-setup.exe -Force
+
+      - name: Upload build artifact for signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: laptop-setup-unsigned
+          path: dist/laptop-setup.exe
+          retention-days: 7
+
+  sign-and-release:
+    name: Sign (SignPath) and Publish Release
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - name: Download unsigned build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: laptop-setup-unsigned
+          path: dist
+
+      - name: Check if SignPath signing is configured
+        id: check_signpath
+        shell: pwsh
+        env:
+          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_TOKEN)) {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Submit signing request to SignPath
+        if: steps.check_signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'laptop-setup' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: laptop-setup-unsigned
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Prepare final release assets and SHA-256 checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release-assets -Force | Out-Null
+          if (Test-Path "dist-signed/laptop-setup.exe") {
+            Copy-Item "dist-signed/laptop-setup.exe" "release-assets/laptop-setup.exe" -Force
+            Write-Host "Using SignPath-signed binary."
+          } else {
+            Copy-Item "dist/laptop-setup.exe" "release-assets/laptop-setup.exe" -Force
+            Write-Host "SignPath secret not configured yet; using unsigned CI build."
+          }
+          $hash = (Get-FileHash "release-assets/laptop-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  laptop-setup.exe" | Set-Content -Path "release-assets/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/laptop-setup.exe
+            release-assets/SHA256SUMS.txt
