@@ -52,6 +52,7 @@ pub const APPS: &[AppSpec] = &[
             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{1287CAD5-7C8D-410D-88B9-0D1EE4A83FF2}_is1",
         ],
         standard_dirs: &[
+            r"C:\Installers\Microsoft VS Code",
             r"C:\Resources\Applications\Microsoft VS Code",
             r"%LOCALAPPDATA%\Programs\Microsoft VS Code",
             r"%ProgramFiles%\Microsoft VS Code",
@@ -88,6 +89,7 @@ pub const APPS: &[AppSpec] = &[
             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{0ECBD30F-8742-49FB-B29C-7C437FD4472F}",
         ],
         standard_dirs: &[
+            r"C:\Installers\Anki",
             r"C:\Resources\Applications\Anki",
             r"%LOCALAPPDATA%\Programs\Anki",
             r"%ProgramFiles%\Anki",

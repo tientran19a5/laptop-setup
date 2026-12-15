@@ -20,6 +20,7 @@ pub enum DetectionStatus {
         method: String,
     },
     NotInstalled,
+    Queued,
     Installing {
         step: String,
         percent: Option<u8>,
@@ -35,7 +36,9 @@ impl DetectionStatus {
     pub fn is_busy(&self) -> bool {
         matches!(
             self,
-            DetectionStatus::Checking | DetectionStatus::Installing { .. }
+            DetectionStatus::Checking
+                | DetectionStatus::Queued
+                | DetectionStatus::Installing { .. }
         )
     }
 }
