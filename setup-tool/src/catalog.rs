@@ -3,6 +3,7 @@
 #[derive(Debug, Clone, Copy)]
 pub enum InstallerKind {
     InnoSetup { merge_tasks: &'static str },
+    WixMsi { location_prop: &'static str },
     StandardSilent { extra_args: &'static [&'static str] },
 }
 
@@ -22,48 +23,90 @@ pub struct AppSpec {
     pub cli_shim_rel_paths: &'static [&'static str],
     pub cli_cmd: &'static str,
     pub package_json_rel_path: Option<&'static str>,
+    pub github_latest_asset: Option<(&'static str, &'static str)>,
     pub direct_download_urls: &'static [&'static str],
     pub installer_filename: &'static str,
     pub installer_kind: InstallerKind,
 }
 
-pub const APPS: &[AppSpec] = &[AppSpec {
-    id: "vscode",
-    name: "Visual Studio Code",
-    publisher: "Microsoft",
-    category: "Trình soạn thảo mã nguồn",
-    description: "Tự động đăng ký biến môi trường PATH, liên kết tệp mã nguồn và thêm mục Open with Code vào menu chuột phải.",
-    winget_id: "Microsoft.VisualStudioCode",
-    default_custom_dir: r"C:\Resources\Applications\Microsoft VS Code",
-    folder_leaf_name: "Microsoft VS Code",
-    uninstall_reg_subkeys: &[
-        // User x64
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1",
-        // System x64
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{EA457B21-F73E-494C-ACAB-524FDE069978}_is1",
-        // User ARM64
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D628A17A-9713-46BF-8D57-E671B46A741E}_is1",
-        // User x86
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{F8A2A208-72B3-4D61-95FC-8A65D340689B}_is1",
-        // System x86
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{1287CAD5-7C8D-410D-88B9-0D1EE4A83FF2}_is1",
-    ],
-    standard_dirs: &[
-        r"C:\Resources\Applications\Microsoft VS Code",
-        r"%LOCALAPPDATA%\Programs\Microsoft VS Code",
-        r"%ProgramFiles%\Microsoft VS Code",
-        r"%ProgramFiles(x86)%\Microsoft VS Code",
-    ],
-    exe_rel_path: "Code.exe",
-    cli_shim_rel_paths: &[r"bin\code.cmd", "code.cmd"],
-    cli_cmd: "code.cmd",
-    package_json_rel_path: Some(r"resources\app\package.json"),
-    direct_download_urls: &[
-        "https://code.visualstudio.com/sha/download?build=stable&os=win32-x64-user",
-        "https://update.code.visualstudio.com/latest/win32-x64-user/stable",
-    ],
-    installer_filename: "VSCodeUserSetup-x64.exe",
-    installer_kind: InstallerKind::InnoSetup {
-        merge_tasks: "!runcode,addcontextmenufiles,addcontextmenufolders,associatewithfiles,addtopath",
+pub const APPS: &[AppSpec] = &[
+    AppSpec {
+        id: "vscode",
+        name: "Visual Studio Code",
+        publisher: "Microsoft",
+        category: "Trình soạn thảo mã nguồn",
+        description: "Tự động đăng ký biến môi trường PATH, liên kết tệp mã nguồn và thêm mục Open with Code vào menu chuột phải.",
+        winget_id: "Microsoft.VisualStudioCode",
+        default_custom_dir: r"C:\Resources\Applications\Microsoft VS Code",
+        folder_leaf_name: "Microsoft VS Code",
+        uninstall_reg_subkeys: &[
+            // User x64
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1",
+            // System x64
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{EA457B21-F73E-494C-ACAB-524FDE069978}_is1",
+            // User ARM64
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D628A17A-9713-46BF-8D57-E671B46A741E}_is1",
+            // User x86
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{F8A2A208-72B3-4D61-95FC-8A65D340689B}_is1",
+            // System x86
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{1287CAD5-7C8D-410D-88B9-0D1EE4A83FF2}_is1",
+        ],
+        standard_dirs: &[
+            r"C:\Resources\Applications\Microsoft VS Code",
+            r"%LOCALAPPDATA%\Programs\Microsoft VS Code",
+            r"%ProgramFiles%\Microsoft VS Code",
+            r"%ProgramFiles(x86)%\Microsoft VS Code",
+        ],
+        exe_rel_path: "Code.exe",
+        cli_shim_rel_paths: &[r"bin\code.cmd", "code.cmd"],
+        cli_cmd: "code.cmd",
+        package_json_rel_path: Some(r"resources\app\package.json"),
+        github_latest_asset: None,
+        direct_download_urls: &[
+            "https://code.visualstudio.com/sha/download?build=stable&os=win32-x64-user",
+            "https://update.code.visualstudio.com/latest/win32-x64-user/stable",
+        ],
+        installer_filename: "VSCodeUserSetup-x64.exe",
+        installer_kind: InstallerKind::InnoSetup {
+            merge_tasks: "!runcode,addcontextmenufiles,addcontextmenufolders,associatewithfiles,addtopath",
+        },
     },
-}];
+    AppSpec {
+        id: "anki",
+        name: "Anki",
+        publisher: "Ankitects",
+        category: "Học tập & Ghi nhớ (Flashcard)",
+        description: "Phần mềm học từ vựng và ghi nhớ ngắt quãng (Spaced Repetition). Hỗ trợ gói thẻ .apkg, âm thanh, hình ảnh và đồng bộ AnkiWeb.",
+        winget_id: "Anki.Anki",
+        default_custom_dir: r"C:\Resources\Applications\Anki",
+        folder_leaf_name: "Anki",
+        uninstall_reg_subkeys: &[
+            // Legacy NSIS & standard Anki keys
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Anki",
+            // Current WiX MSI x64 ProductCodes
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{2814AA46-8475-4B5A-B9EB-47359B66EA3E}",
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{0ECBD30F-8742-49FB-B29C-7C437FD4472F}",
+        ],
+        standard_dirs: &[
+            r"C:\Resources\Applications\Anki",
+            r"%LOCALAPPDATA%\Programs\Anki",
+            r"%ProgramFiles%\Anki",
+            r"%ProgramFiles(x86)%\Anki",
+        ],
+        exe_rel_path: "anki.exe",
+        cli_shim_rel_paths: &[],
+        cli_cmd: "anki.exe",
+        package_json_rel_path: None,
+        github_latest_asset: Some((
+            "https://api.github.com/repos/ankitects/anki/releases/latest",
+            "-win-x64.msi",
+        )),
+        direct_download_urls: &[
+            "https://github.com/ankitects/anki/releases/download/26.11/anki-26.11-win-x64.msi",
+        ],
+        installer_filename: "AnkiSetup-x64.msi",
+        installer_kind: InstallerKind::WixMsi {
+            location_prop: "INSTALLFOLDER",
+        },
+    },
+];

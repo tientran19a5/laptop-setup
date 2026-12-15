@@ -1,5 +1,7 @@
 use crate::catalog::AppSpec;
-use crate::win32::{expand_env_vars, reg_read_string, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+use crate::win32::{
+    expand_env_vars, read_exe_file_version, reg_read_string, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+};
 use std::collections::HashSet;
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -138,6 +140,7 @@ fn verify_install_dir(dir: &Path, spec: &AppSpec) -> Option<(String, String, Str
     let exe = dir.join(spec.exe_rel_path);
     if exe.is_file() {
         let ver = read_version_from_dir(dir, spec)
+            .or_else(|| read_exe_file_version(&exe))
             .or_else(|| {
                 spec.cli_shim_rel_paths
                     .iter()
@@ -303,9 +306,11 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
             .map(|n| n.eq_ignore_ascii_case(spec.folder_leaf_name))
             .unwrap_or(false);
 
-        let has_cli = p.join(spec.cli_cmd).is_file() || p.join(spec.exe_rel_path).is_file();
+        let has_cli = !spec.cli_shim_rel_paths.is_empty()
+            && (p.join(spec.cli_cmd).is_file() || p.join(spec.exe_rel_path).is_file());
+        let has_exe_in_path = p.join(spec.exe_rel_path).is_file();
 
-        if has_cli || is_matching_folder {
+        if has_cli || has_exe_in_path || is_matching_folder {
             if let Some((ver, install_dir, exe_path)) = verify_install_dir(&root_candidate, spec) {
                 return DetectionStatus::Installed {
                     version: ver,

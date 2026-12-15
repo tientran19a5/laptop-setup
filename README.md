@@ -10,15 +10,16 @@ Tải file về máy và mở trực tiếp là dùng được ngay.
 
 ---
 
-## ✨ Tính năng hiện tại (MVP: Visual Studio Code)
+## ✨ Danh mục phần mềm & Tính năng hiện tại
 
-- **Nhận diện tức thì (< 20ms)**: Tự động quét qua **Windows Registry**, **Thư mục cài đặt** (`C:\Resources\Applications\Microsoft VS Code`, `%LOCALAPPDATA%\Programs\Microsoft VS Code`, `%ProgramFiles%\Microsoft VS Code`) và **biến môi trường `PATH`**.
-- **Hiển thị đầy đủ thông tin**: Trạng thái (Đã cài đặt / Chưa cài đặt), phiên bản hiện tại, nguồn nhận diện và đường dẫn thư mục cài đặt.
-- **Tùy chỉnh thư mục cài đặt**: Mặc định điền sẵn `C:\Resources\Applications\Microsoft VS Code`, hỗ trợ nút **Chọn...** để chọn thư mục khác hoặc **Mặc định** để dùng đường dẫn chuẩn của Windows.
+Hỗ trợ kiểm tra & cài đặt tự động nhiều phần mềm trên cùng một giao diện (hiện tích hợp sẵn **Visual Studio Code** và **Anki**):
+
+- **Nhận diện tức thì (< 20ms)**: Tự động quét qua **Windows Registry**, **Thư mục cài đặt** (`C:\Resources\Applications\...`, `%LOCALAPPDATA%\Programs\...`, `%ProgramFiles%\...`) và **biến môi trường `PATH`**, đồng thời đọc trực tiếp thông tin phiên bản từ `package.json` hoặc PE Version Info (`version.dll`).
+- **Tùy chỉnh thư mục cài đặt riêng từng app**: Mặc định điền sẵn `C:\Resources\Applications\Microsoft VS Code` và `C:\Resources\Applications\Anki`, hỗ trợ nút **Chọn...** hoặc **Mặc định**.
 - **Cài đặt tự động không cần bấm Next (Silent Install)**:
-  - Tự động bật **Add to PATH** và menu chuột phải **Open with Code** cho file/thư mục.
-  - Ưu tiên dùng **Winget**, tự động chuyển sang **tải trực tiếp từ trang chủ Microsoft** nếu Windows mới cài chưa có Winget.
-- **Chế độ dòng lệnh (`--check`)**: Chạy `laptop-setup.exe --check` để xuất JSON trạng thái cài đặt.
+  - **Visual Studio Code (Inno Setup)**: Tự động bật **Add to PATH** và menu chuột phải **Open with Code**.
+  - **Anki (WiX MSI)**: Tự động cài ngầm qua `winget --location` hoặc tải bản `.msi` phát hành mới nhất từ GitHub `ankitects/anki` và chạy `msiexec /qn INSTALLFOLDER=...`.
+- **Chế độ dòng lệnh (`--check`)**: Chạy `laptop-setup.exe --check` để xuất JSON trạng thái toàn bộ danh mục phần mềm.
 
 ---
 

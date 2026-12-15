@@ -46,6 +46,23 @@ pub struct BROWSEINFOW {
     pub iImage: i32,
 }
 
+#[repr(C)]
+struct VS_FIXEDFILEINFO {
+    dwSignature: DWORD,
+    dwStrucVersion: DWORD,
+    dwFileVersionMS: DWORD,
+    dwFileVersionLS: DWORD,
+    dwProductVersionMS: DWORD,
+    dwProductVersionLS: DWORD,
+    dwFileFlagsMask: DWORD,
+    dwFileFlags: DWORD,
+    dwFileOS: DWORD,
+    dwFileType: DWORD,
+    dwFileSubtype: DWORD,
+    dwFileDateMS: DWORD,
+    dwFileDateLS: DWORD,
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GlobalAlloc(uFlags: UINT, dwBytes: usize) -> HGLOBAL;
@@ -107,6 +124,23 @@ extern "system" {
         lpDirectory: *const u16,
         nShowCmd: i32,
     ) -> HINSTANCE;
+}
+
+#[link(name = "version")]
+extern "system" {
+    fn GetFileVersionInfoSizeW(lptstrFilename: *const u16, lpdwHandle: *mut DWORD) -> DWORD;
+    fn GetFileVersionInfoW(
+        lptstrFilename: *const u16,
+        dwHandle: DWORD,
+        dwLen: DWORD,
+        lpData: *mut c_void,
+    ) -> BOOL;
+    fn VerQueryValueW(
+        pBlock: *const c_void,
+        lpSubBlock: *const u16,
+        lplpBuffer: *mut *mut c_void,
+        puLen: *mut UINT,
+    ) -> BOOL;
 }
 
 pub fn to_wide(s: &str) -> Vec<u16> {
@@ -346,4 +380,50 @@ pub fn ask_install_webview2() -> bool {
         )
     };
     ans == IDOK
+}
+
+/// Reads the PE `VS_FIXEDFILEINFO` version directly from an `.exe` file without spawning it.
+pub fn read_exe_file_version(path: &std::path::Path) -> Option<String> {
+    let path_w = to_wide(&path.to_string_lossy());
+    unsafe {
+        let mut handle: DWORD = 0;
+        let size = GetFileVersionInfoSizeW(path_w.as_ptr(), &mut handle);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        if GetFileVersionInfoW(path_w.as_ptr(), 0, size, buf.as_mut_ptr() as *mut c_void) == 0 {
+            return None;
+        }
+        let root_w = to_wide("\\");
+        let mut ffi_ptr: *mut c_void = null_mut();
+        let mut ffi_len: UINT = 0;
+        if VerQueryValueW(
+            buf.as_ptr() as *const c_void,
+            root_w.as_ptr(),
+            &mut ffi_ptr,
+            &mut ffi_len,
+        ) == 0
+            || ffi_ptr.is_null()
+            || (ffi_len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+        {
+            return None;
+        }
+        let ffi = &*(ffi_ptr as *const VS_FIXEDFILEINFO);
+        if ffi.dwSignature != 0xFEEF_04BD {
+            return None;
+        }
+        let major = (ffi.dwFileVersionMS >> 16) & 0xFFFF;
+        let minor = ffi.dwFileVersionMS & 0xFFFF;
+        let patch = (ffi.dwFileVersionLS >> 16) & 0xFFFF;
+        let build = ffi.dwFileVersionLS & 0xFFFF;
+        if major == 0 && minor == 0 && patch == 0 && build == 0 {
+            return None;
+        }
+        if build == 0 {
+            Some(format!("{}.{}.{}", major, minor, patch))
+        } else {
+            Some(format!("{}.{}.{}.{}", major, minor, patch, build))
+        }
+    }
 }

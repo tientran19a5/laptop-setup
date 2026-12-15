@@ -29,6 +29,7 @@ pub struct EventBus {
 }
 
 impl EventBus {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             queue: Arc::new(Mutex::new(Vec::new())),
@@ -106,38 +107,101 @@ pub fn build_inno_args(custom_dir: Option<&str>, merge_tasks: &str) -> (Vec<Stri
     (direct_args, override_parts.join(" "))
 }
 
-pub fn scan_async(spec: &'static AppSpec, custom_dir: String, bus: EventBus) {
-    std::thread::spawn(move || {
-        let hint = if custom_dir.trim().is_empty() {
-            None
-        } else {
-            Some(custom_dir.as_str())
-        };
-        let status = detect_app(spec, hint);
-        match &status {
-            DetectionStatus::Installed {
-                version,
-                install_dir,
-                method,
-                ..
-            } => {
-                bus.push(WorkerEvent::Log(format!(
-                    "✔ Đã phát hiện {} v{} ({}) tại {}",
-                    spec.name, version, method, install_dir
-                )));
-            }
-            DetectionStatus::NotInstalled => {
-                bus.push(WorkerEvent::Log(format!(
-                    "○ Chưa phát hiện {} trên máy này.",
-                    spec.name
-                )));
-            }
-            _ => {}
+/// Builds `msiexec.exe` silent installation arguments for WiX / MSI packages.
+pub fn build_msi_args(msi_path: &Path, custom_dir: Option<&str>, location_prop: &str) -> Vec<String> {
+    let mut args = vec![
+        "/i".to_string(),
+        msi_path.to_string_lossy().to_string(),
+        "/qn".to_string(),
+        "/norestart".to_string(),
+    ];
+    if let Some(dir) = custom_dir {
+        if !dir.trim().is_empty() && !location_prop.trim().is_empty() {
+            args.push(format!("{}={}", location_prop, dir));
         }
-        bus.push(WorkerEvent::StatusUpdated {
-            app_id: spec.id.to_string(),
-            status,
-        });
+    }
+    args
+}
+
+/// Extracts a matching `"browser_download_url": "https://...<suffix>"` from GitHub Release JSON.
+pub fn extract_github_asset_url(json: &str, suffix: &str) -> Option<String> {
+    let needle = "\"browser_download_url\"";
+    let suffix_lower = suffix.to_ascii_lowercase();
+    let mut search_from = 0;
+
+    while let Some(rel) = json[search_from..].find(needle) {
+        let after_key = search_from + rel + needle.len();
+        let rest = json[after_key..].trim_start();
+        if let Some(after_colon) = rest.strip_prefix(':') {
+            let val = after_colon.trim_start();
+            if let Some(inside) = val.strip_prefix('"') {
+                if let Some(end_q) = inside.find('"') {
+                    let url = &inside[..end_q];
+                    if url.to_ascii_lowercase().ends_with(&suffix_lower) {
+                        return Some(url.to_string());
+                    }
+                }
+            }
+        }
+        search_from = after_key;
+    }
+    None
+}
+
+fn resolve_github_latest_url(api_url: &str, suffix: &str) -> Option<String> {
+    let out = Command::new("curl.exe")
+        .args([
+            "-sL",
+            "--connect-timeout",
+            "8",
+            "-H",
+            "User-Agent: laptop-setup",
+            api_url,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let body = String::from_utf8_lossy(&out.stdout);
+    extract_github_asset_url(&body, suffix)
+}
+
+pub fn scan_all_async(targets: Vec<(&'static AppSpec, String)>, bus: EventBus) {
+    std::thread::spawn(move || {
+        for (spec, custom_dir) in targets {
+            let hint = if custom_dir.trim().is_empty() {
+                None
+            } else {
+                Some(custom_dir.as_str())
+            };
+            let status = detect_app(spec, hint);
+            match &status {
+                DetectionStatus::Installed {
+                    version,
+                    install_dir,
+                    method,
+                    ..
+                } => {
+                    bus.push(WorkerEvent::Log(format!(
+                        "✔ Đã phát hiện {} v{} ({}) tại {}",
+                        spec.name, version, method, install_dir
+                    )));
+                }
+                DetectionStatus::NotInstalled => {
+                    bus.push(WorkerEvent::Log(format!(
+                        "○ Chưa phát hiện {} trên máy này.",
+                        spec.name
+                    )));
+                }
+                _ => {}
+            }
+            bus.push(WorkerEvent::StatusUpdated {
+                app_id: spec.id.to_string(),
+                status,
+            });
+        }
 
         let winget = check_winget_version();
         bus.push(WorkerEvent::WingetStatus(winget));
@@ -149,7 +213,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
         let custom_dir = match sanitize_custom_dir(&custom_dir_raw) {
             Ok(d) => d,
             Err(err) => {
-                bus.push(WorkerEvent::Log(format!("✖ {}", err)));
+                bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, err)));
                 bus.push(WorkerEvent::InstallFinished {
                     app_id: spec.id.to_string(),
                     status: DetectionStatus::Failed(err),
@@ -163,15 +227,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
             let _ = fs::create_dir_all(dir);
         }
 
-        let (direct_args, winget_override) = match spec.installer_kind {
-            InstallerKind::InnoSetup { merge_tasks } => build_inno_args(dir_hint, merge_tasks),
-            InstallerKind::StandardSilent { extra_args } => (
-                extra_args.iter().map(|s| s.to_string()).collect(),
-                extra_args.join(" "),
-            ),
-        };
-
-        // Attempt 1: Winget (explicitly pinned to `--source winget` + `--force` to bypass broken msstore REST calls)
+        // Attempt 1: Winget (pinned to `--source winget --force`)
         if let Some(wg_ver) = check_winget_version() {
             bus.push(WorkerEvent::WingetStatus(Some(wg_ver)));
             bus.push(WorkerEvent::StatusUpdated {
@@ -198,9 +254,31 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 "--disable-interactivity".to_string(),
                 "--force".to_string(),
             ];
-            if !winget_override.is_empty() {
-                wg_args.push("--override".to_string());
-                wg_args.push(winget_override);
+
+            match spec.installer_kind {
+                InstallerKind::InnoSetup { merge_tasks } => {
+                    let (_, winget_override) = build_inno_args(dir_hint, merge_tasks);
+                    if !winget_override.is_empty() {
+                        wg_args.push("--override".to_string());
+                        wg_args.push(winget_override);
+                    }
+                }
+                InstallerKind::WixMsi { .. } => {
+                    if let Some(dir) = dir_hint {
+                        wg_args.push("--location".to_string());
+                        wg_args.push(dir.to_string());
+                    }
+                }
+                InstallerKind::StandardSilent { extra_args } => {
+                    if let Some(dir) = dir_hint {
+                        wg_args.push("--location".to_string());
+                        wg_args.push(dir.to_string());
+                    }
+                    if !extra_args.is_empty() {
+                        wg_args.push("--override".to_string());
+                        wg_args.push(extra_args.join(" "));
+                    }
+                }
             }
 
             let spawned = Command::new("winget")
@@ -257,30 +335,49 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                     .map(|c| format!(" (mã thoát: 0x{:X})", c as u32))
                     .unwrap_or_default();
                 bus.push(WorkerEvent::Log(format!(
-                    "⚠ Winget chưa hoàn tất{}, tự động chuyển sang tải trực tiếp từ máy chủ Microsoft...",
+                    "⚠ Winget chưa hoàn tất{}, tự động chuyển sang tải trực tiếp gói cài đặt...",
                     code_note
                 )));
             } else {
                 bus.push(WorkerEvent::Log(
-                    "⚠ Không gọi được Winget, tự động chuyển sang tải trực tiếp từ Microsoft..."
-                        .to_string(),
+                    "⚠ Không gọi được Winget, tự động chuyển sang tải trực tiếp...".to_string(),
                 ));
             }
         } else {
             bus.push(WorkerEvent::Log(
-                "ℹ Máy chưa có Winget, tự động tải bộ cài trực tiếp từ Microsoft...".to_string(),
+                "ℹ Máy chưa có Winget, tự động tải bộ cài trực tiếp từ nguồn chính chủ..."
+                    .to_string(),
             ));
         }
 
-        // Attempt 2: Resilient Multi-Mirror Direct Download with live progress
+        // Attempt 2: Resilient Multi-Mirror Direct Download
+        let mut candidate_urls: Vec<String> = Vec::new();
+        if let Some((api_url, suffix)) = spec.github_latest_asset {
+            bus.push(WorkerEvent::StatusUpdated {
+                app_id: spec.id.to_string(),
+                status: DetectionStatus::Installing {
+                    step: "Đang lấy link bản phát hành mới nhất từ GitHub...".to_string(),
+                    percent: Some(2),
+                },
+            });
+            if let Some(latest_url) = resolve_github_latest_url(api_url, suffix) {
+                candidate_urls.push(latest_url);
+            }
+        }
+        for &u in spec.direct_download_urls {
+            if !candidate_urls.iter().any(|existing| existing == u) {
+                candidate_urls.push(u.to_string());
+            }
+        }
+
         let temp_path: PathBuf = std::env::temp_dir().join(spec.installer_filename);
         let _ = fs::remove_file(&temp_path);
 
         if let Err(err) =
-            download_file_with_progress(spec.id, spec.direct_download_urls, &temp_path, &bus)
+            download_file_with_progress(spec.id, &candidate_urls, &temp_path, &bus)
         {
             let msg = format!("Tải bộ cài thất bại: {}", err);
-            bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
+            bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, msg)));
             bus.push(WorkerEvent::InstallFinished {
                 app_id: spec.id.to_string(),
                 status: DetectionStatus::Failed(msg),
@@ -295,15 +392,31 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 percent: Some(95),
             },
         });
-        bus.push(WorkerEvent::Log(
-            "▶ Đang chạy bộ cài đặt ngầm (tự thêm PATH & menu chuột phải Open with Code)..."
-                .to_string(),
-        ));
+        bus.push(WorkerEvent::Log(format!(
+            "▶ Đang chạy trình cài đặt ngầm cho {}...",
+            spec.name
+        )));
 
-        let run_res = Command::new(&temp_path)
-            .args(&direct_args)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+        let run_res = match spec.installer_kind {
+            InstallerKind::InnoSetup { merge_tasks } => {
+                let (direct_args, _) = build_inno_args(dir_hint, merge_tasks);
+                Command::new(&temp_path)
+                    .args(&direct_args)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+            }
+            InstallerKind::WixMsi { location_prop } => {
+                let msi_args = build_msi_args(&temp_path, dir_hint, location_prop);
+                Command::new("msiexec.exe")
+                    .args(&msi_args)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+            }
+            InstallerKind::StandardSilent { extra_args } => Command::new(&temp_path)
+                .args(extra_args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output(),
+        };
 
         let _ = fs::remove_file(&temp_path);
 
@@ -370,15 +483,14 @@ fn probe_content_length(url: &str) -> Option<u64> {
 
 fn download_file_with_progress(
     app_id: &str,
-    urls: &[&str],
+    urls: &[String],
     dest: &Path,
     bus: &EventBus,
 ) -> Result<(), String> {
     let dest_str = dest.to_string_lossy().to_string();
     let mut errors: Vec<String> = Vec::new();
 
-    // Pass 1: Built-in Windows curl.exe with automatic retries & live file-size progress
-    for (idx, &url) in urls.iter().enumerate() {
+    for (idx, url) in urls.iter().enumerate() {
         let _ = fs::remove_file(dest);
         bus.push(WorkerEvent::Log(format!(
             "▶ Đang tải trực tiếp (nguồn {}/{}): {}",
@@ -389,12 +501,12 @@ fn download_file_with_progress(
         bus.push(WorkerEvent::StatusUpdated {
             app_id: app_id.to_string(),
             status: DetectionStatus::Installing {
-                step: "Đang kết nối tới máy chủ tải xuống của Microsoft...".to_string(),
-                percent: Some(2),
+                step: "Đang kết nối tới máy chủ tải xuống...".to_string(),
+                percent: Some(3),
             },
         });
 
-        let total_bytes = probe_content_length(url).unwrap_or(108_000_000);
+        let total_bytes = probe_content_length(url).unwrap_or(115_000_000);
         let total_mb = total_bytes as f64 / 1_048_576.0;
 
         let spawned = Command::new("curl.exe")
@@ -465,8 +577,7 @@ fn download_file_with_progress(
         }
     }
 
-    // Pass 2: PowerShell fallback across all mirrors
-    for &url in urls {
+    for url in urls {
         let _ = fs::remove_file(dest);
         bus.push(WorkerEvent::StatusUpdated {
             app_id: app_id.to_string(),
@@ -574,5 +685,35 @@ mod tests {
         assert!(!direct.iter().any(|a| a.starts_with("/DIR=")));
         assert!(!override_str.contains("/DIR="));
         assert!(direct.contains(&"/VERYSILENT".to_string()));
+    }
+
+    #[test]
+    fn test_build_msi_args() {
+        let p = PathBuf::from(r"C:\Temp\AnkiSetup-x64.msi");
+        let args = build_msi_args(&p, Some(r"C:\Resources\Applications\Anki"), "INSTALLFOLDER");
+        assert_eq!(
+            args,
+            vec![
+                "/i",
+                r"C:\Temp\AnkiSetup-x64.msi",
+                "/qn",
+                "/norestart",
+                r"INSTALLFOLDER=C:\Resources\Applications\Anki"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_extract_github_asset_url() {
+        let sample = r#"{
+            "assets": [
+                {"browser_download_url": "https://github.com/ankitects/anki/releases/download/26.11/anki-26.11-win-arm64.msi"},
+                {"browser_download_url": "https://github.com/ankitects/anki/releases/download/26.11/anki-26.11-win-x64.msi"}
+            ]
+        }"#;
+        assert_eq!(
+            extract_github_asset_url(sample, "-win-x64.msi"),
+            Some("https://github.com/ankitects/anki/releases/download/26.11/anki-26.11-win-x64.msi".to_string())
+        );
     }
 }

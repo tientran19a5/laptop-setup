@@ -253,15 +253,27 @@ html, body {
   border-color: var(--border-strong);
 }
 
+/* Scrollable Multi-App List */
+.apps-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
 /* Main App Card */
 .app-card {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 18px 20px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 13px;
+  flex-shrink: 0;
 }
 
 .card-header {
@@ -287,6 +299,11 @@ html, body {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.app-logo.anki {
+  background: rgba(14, 165, 233, 0.12);
+  border-color: rgba(56, 189, 248, 0.28);
 }
 
 .app-name {
@@ -524,8 +541,8 @@ html, body {
 
 /* Docked Terminal Log Panel */
 .log-panel {
-  flex: 1;
-  min-height: 120px;
+  height: 145px;
+  flex-shrink: 0;
   background: var(--bg-inset);
   border: 1px solid var(--border);
   border-radius: 10px;
