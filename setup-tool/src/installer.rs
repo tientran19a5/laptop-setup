@@ -20,6 +20,11 @@ pub enum WorkerEvent {
         app_id: String,
         status: DetectionStatus,
     },
+    SelfUpdateAvailable {
+        remote_version: String,
+    },
+    SelfUpdateFailed(String),
+    SelfUpdateRelaunching,
 }
 
 #[derive(Clone, Default)]

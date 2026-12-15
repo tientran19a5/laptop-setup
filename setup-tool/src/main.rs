@@ -4,6 +4,7 @@ mod catalog;
 mod detector;
 mod installer;
 mod ui;
+mod updater;
 mod win32;
 
 use catalog::APPS;
@@ -55,6 +56,8 @@ fn run_cli_check() {
 }
 
 fn main() {
+    updater::cleanup_old_binary_async();
+
     if std::env::args().any(|a| a == "--check") {
         run_cli_check();
         return;

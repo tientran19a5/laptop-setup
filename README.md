@@ -19,6 +19,7 @@ Hỗ trợ kiểm tra & cài đặt tự động nhiều phần mềm trên cùn
 - **Cài đặt tự động không cần bấm Next (Silent Install)**:
   - **Visual Studio Code (Inno Setup)**: Tự động bật **Add to PATH** và menu chuột phải **Open with Code**.
   - **Anki (WiX MSI)**: Tự động cài ngầm qua `winget --location` hoặc tải bản `.msi` phát hành mới nhất từ GitHub `ankitects/anki` và chạy `msiexec /qn INSTALLFOLDER=...`.
+- **Tự động phát hiện bản mới & Cập nhật 1-click**: Khi mở bản `.exe` cũ trên máy, công cụ tự đối chiếu phiên bản & mã băm (`Git blob SHA-1`) với nhánh `main` trên GitHub; nếu có bản mới sẽ hiện thanh thông báo **`Cập nhật & mở lại ngay`** để tự tải, tráo trực tiếp file `.exe` đang chạy và tự khởi động lại sang bản mới.
 - **Chế độ dòng lệnh (`--check`)**: Chạy `laptop-setup.exe --check` để xuất JSON trạng thái toàn bộ danh mục phần mềm.
 
 ---

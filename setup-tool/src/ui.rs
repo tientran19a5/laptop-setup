@@ -3,6 +3,9 @@ use crate::detector::{normalize_selected_install_dir, DetectionStatus};
 use crate::installer::{
     bootstrap_webview2, install_app_async, scan_all_async, EventBus, WorkerEvent,
 };
+use crate::updater::{
+    check_self_update_async, perform_self_update_async, SelfUpdateState, APP_VERSION,
+};
 use crate::win32::{
     ask_install_webview2, browse_for_folder, copy_to_clipboard, is_webview2_installed,
     open_folder_in_explorer,
@@ -53,6 +56,7 @@ enum IpcCommand {
     OpenDir {
         app_id: String,
     },
+    SelfUpdate,
     CopyLogs,
 }
 
@@ -76,6 +80,11 @@ struct AppCardPayload<'a> {
 
 #[derive(Debug, Serialize)]
 struct DashboardPayload<'a> {
+    app_version: &'a str,
+    update_available: bool,
+    update_remote_version: Option<&'a str>,
+    update_in_progress: bool,
+    update_error: Option<&'a str>,
     winget_checked: bool,
     winget_version: Option<&'a str>,
     apps: Vec<AppCardPayload<'a>>,
@@ -92,6 +101,8 @@ struct AppController {
     items: Vec<AppItemState>,
     install_queue: VecDeque<(String, String)>,
     active_install: Option<String>,
+    self_update: SelfUpdateState,
+    should_exit: bool,
     winget_checked: bool,
     winget_version: Option<String>,
     logs: VecDeque<String>,
@@ -118,6 +129,8 @@ impl AppController {
             items,
             install_queue: VecDeque::new(),
             active_install: None,
+            self_update: SelfUpdateState::default(),
+            should_exit: false,
             winget_checked: false,
             winget_version: None,
             logs,
@@ -148,6 +161,18 @@ impl AppController {
             self.push_log("▶ Đang quét trạng thái toàn bộ phần mềm...".to_string());
             scan_all_async(targets, self.bus.clone());
         }
+        if !self.self_update.updating {
+            check_self_update_async(self.bus.clone());
+        }
+    }
+
+    fn trigger_self_update(&mut self) {
+        if self.self_update.updating {
+            return;
+        }
+        self.self_update.updating = true;
+        self.self_update.error = None;
+        perform_self_update_async(self.bus.clone());
     }
 
     fn enqueue_install(&mut self, app_id: &str, custom_dir: String) {
@@ -207,6 +232,18 @@ impl AppController {
                         self.active_install = None;
                         self.pump_install_queue();
                     }
+                }
+                WorkerEvent::SelfUpdateAvailable { remote_version } => {
+                    self.self_update.available = true;
+                    self.self_update.remote_version = Some(remote_version);
+                    self.self_update.error = None;
+                }
+                WorkerEvent::SelfUpdateFailed(err) => {
+                    self.self_update.updating = false;
+                    self.self_update.error = Some(err);
+                }
+                WorkerEvent::SelfUpdateRelaunching => {
+                    self.should_exit = true;
                 }
             }
         }
@@ -270,6 +307,11 @@ impl AppController {
         }
 
         let payload = DashboardPayload {
+            app_version: APP_VERSION,
+            update_available: self.self_update.available,
+            update_remote_version: self.self_update.remote_version.as_deref(),
+            update_in_progress: self.self_update.updating,
+            update_error: self.self_update.error.as_deref(),
             winget_checked: self.winget_checked,
             winget_version: self.winget_version.as_deref(),
             apps: app_cards,
@@ -363,6 +405,13 @@ pub fn run_gui() {
             }
             Event::UserEvent(UserEvent::WorkerWake) => {
                 if controller.drain_worker_events() {
+                    if controller.should_exit {
+                        if let Some(ref dir) = temp_cleanup_dir {
+                            let _ = std::fs::remove_dir_all(dir);
+                        }
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
                     let json = controller.to_json();
                     let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
                 }
@@ -492,6 +541,12 @@ pub fn run_gui() {
                                     open_folder_in_explorer(install_dir);
                                 }
                             }
+                        }
+                        IpcCommand::SelfUpdate => {
+                            controller.trigger_self_update();
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
                         IpcCommand::CopyLogs => {
                             let all_logs: Vec<&str> =

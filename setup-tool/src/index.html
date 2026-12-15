@@ -19,6 +19,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
+          <span class="app-ver-tag" id="app-ver-tag">v0.3.0</span>
           <span class="brand-subtitle">Bấm vào từng dòng để chỉnh thư mục cài đặt riêng</span>
         </div>
       </div>
@@ -36,6 +37,17 @@
         </button>
       </div>
     </header>
+
+    <div class="update-banner" id="update-banner">
+      <div class="update-text">
+        <span id="update-msg">✨ Đã có bản cập nhật Laptop Setup mới trên GitHub</span>
+        <span class="update-err" id="update-err"></span>
+      </div>
+      <div class="update-actions">
+        <button id="btn-self-update" class="btn btn-cobalt btn-sm" type="button">Cập nhật &amp; mở lại ngay</button>
+        <button id="btn-dismiss-update" class="btn btn-ghost" type="button">Ẩn</button>
+      </div>
+    </div>
 
     <div class="toolbar">
       <div class="toolbar-left">
@@ -105,6 +117,7 @@
   const expandedIds = new Set();
   const focusedInputs = new Set();
   const initializedInputs = new Set();
+  let updateDismissed = false;
   let lastLogCount = 0;
 
   function iconSvgFor(appId) {
@@ -285,6 +298,25 @@
 
   function renderAll() {
     const s = latestState;
+    if (s.app_version) {
+      document.getElementById('app-ver-tag').textContent = 'v' + s.app_version;
+    }
+
+    const upBanner = document.getElementById('update-banner');
+    if (s.update_available && !updateDismissed) {
+      upBanner.classList.add('visible');
+      const remoteLabel = s.update_remote_version || 'mới nhất';
+      document.getElementById('update-msg').textContent =
+        `✨ Đã có phiên bản Laptop Setup mới trên GitHub (v${s.app_version || ''} → ${remoteLabel})`;
+      document.getElementById('update-err').textContent = s.update_error ? `— ${s.update_error}` : '';
+      const upBtn = document.getElementById('btn-self-update');
+      upBtn.disabled = !!s.update_in_progress;
+      upBtn.textContent = s.update_in_progress ? 'Đang tải & cập nhật...' : 'Cập nhật & mở lại ngay';
+      document.getElementById('btn-dismiss-update').style.display = s.update_in_progress ? 'none' : 'inline-flex';
+    } else {
+      upBanner.classList.remove('visible');
+    }
+
     const wgChip = document.getElementById('winget-chip');
     const wgText = document.getElementById('winget-text');
     if (!s.winget_checked) {
@@ -507,7 +539,17 @@
   }
 
   // Event bindings
+  document.getElementById('btn-self-update').addEventListener('click', () => {
+    send({ cmd: 'self_update' });
+  });
+
+  document.getElementById('btn-dismiss-update').addEventListener('click', () => {
+    updateDismissed = true;
+    renderAll();
+  });
+
   document.getElementById('btn-refresh').addEventListener('click', () => {
+    updateDismissed = false;
     send({ cmd: 'refresh_all', custom_dirs: gatherCustomDirs() });
   });
 

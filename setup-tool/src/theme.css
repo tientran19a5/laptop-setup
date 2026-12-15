@@ -97,6 +97,55 @@ html, body {
   color: var(--ink);
 }
 
+.app-ver-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+/* Self-Update Notification Banner */
+.update-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 13px;
+  border-radius: 8px;
+  background: rgba(37, 99, 235, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.34);
+  flex-shrink: 0;
+}
+
+.update-banner.visible {
+  display: flex;
+}
+
+.update-text {
+  font-size: 12.5px;
+  color: #dbeafe;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.update-err {
+  color: #fda4af;
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .brand-subtitle {
   font-size: 12.5px;
   color: var(--ink-muted);
