@@ -33,7 +33,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.3.4</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.3.5</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -239,7 +239,7 @@
   const autoCheckDecided = new Set();
   const expandedIds = new Set();
   const focusedInputs = new Set();
-  const initializedInputs = new Set();
+  const userEditedInputs = new Set();
   let dismissedVersion = null;
   let lastLogCount = 0;
   const splashStart = performance.now();
@@ -366,6 +366,7 @@
 
     const dirEl = document.getElementById('dir-' + id);
     dirEl.addEventListener('focus', () => focusedInputs.add(id));
+    dirEl.addEventListener('input', () => userEditedInputs.add(id));
     dirEl.addEventListener('blur', () => {
       focusedInputs.delete(id);
       renderAll();
@@ -376,6 +377,7 @@
     });
     document.getElementById('default-' + id).addEventListener('click', () => {
       dirEl.value = '';
+      userEditedInputs.add(id);
       renderAll();
     });
     document.getElementById('reinstall-' + id).addEventListener('click', () => {
@@ -514,9 +516,8 @@
 
       const dirEl = document.getElementById('dir-' + id);
       dirEl.placeholder = T('dirPh');
-      if (!focusedInputs.has(id) && !initializedInputs.has(id)) {
+      if (!focusedInputs.has(id) && !userEditedInputs.has(id)) {
         dirEl.value = a.custom_dir || '';
-        initializedInputs.add(id);
       }
 
       const isBusy = a.status_kind === 'checking' || a.status_kind === 'installing' || a.status_kind === 'queued';
@@ -744,7 +745,7 @@
     const dirEl = document.getElementById('dir-' + appId);
     if (dirEl) {
       dirEl.value = val;
-      initializedInputs.add(appId);
+      userEditedInputs.add(appId);
     }
     renderAll();
   };
@@ -754,7 +755,7 @@
       const dirEl = document.getElementById('dir-' + appId);
       if (dirEl) {
         dirEl.value = val;
-        initializedInputs.add(appId);
+        userEditedInputs.add(appId);
       }
     }
     renderAll();

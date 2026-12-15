@@ -234,6 +234,14 @@ impl AppController {
                 }
                 WorkerEvent::StatusUpdated { app_id, status } => {
                     if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) {
+                        if let DetectionStatus::Installed { ref install_dir, .. } = status {
+                            if item.custom_dir == item.spec.default_custom_dir {
+                                let cleaned = install_dir.trim_end_matches(['\\', '/']);
+                                if !cleaned.is_empty() {
+                                    item.custom_dir = cleaned.to_string();
+                                }
+                            }
+                        }
                         item.status = status;
                     }
                 }

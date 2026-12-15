@@ -40,6 +40,10 @@
   --btn-primary-hover: #e4e4e7;
   --scroll-thumb: #27272a;
   --scroll-thumb-hover: #3f3f46;
+  --bg-thead: #17181f;
+  --thead-border: #2e303b;
+  --thead-fg: #cbd5e1;
+  --bg-drawer: #0d0e12;
   color-scheme: dark;
 }
 
@@ -48,7 +52,7 @@
   --bg-canvas: #fafafa;
   --bg-surface: #ffffff;
   --bg-elevated: #f4f4f5;
-  --bg-hover: #f4f4f5;
+  --bg-hover: #f8fafc;
   --bg-inset: #f4f4f5;
   --border: #e4e4e7;
   --border-subtle: #ececef;
@@ -79,6 +83,10 @@
   --btn-primary-hover: #27272a;
   --scroll-thumb: #d4d4d8;
   --scroll-thumb-hover: #a1a1aa;
+  --bg-thead: #eef1f6;
+  --thead-border: #cbd5e1;
+  --thead-fg: #334155;
+  --bg-drawer: #f8fafc;
   color-scheme: light;
 }
 
@@ -545,13 +553,13 @@ html, body {
   grid-template-columns: 36px 240px 1fr 132px 136px;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  height: 38px;
   padding: 0 14px;
-  background: var(--bg-inset);
-  border-bottom: 1px solid var(--border);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
+  background: var(--bg-thead);
+  border-bottom: 1px solid var(--thead-border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--thead-fg);
   flex-shrink: 0;
 }
 
@@ -574,11 +582,16 @@ html, body {
 
 /* Individual App Row + Drawer */
 .row-item {
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
 }
 
 .row-item:last-child {
   border-bottom: none;
+}
+
+.row-item.expanded {
+  box-shadow: inset 3px 0 0 var(--cobalt-bright);
 }
 
 .row-summary {
@@ -597,6 +610,10 @@ html, body {
 }
 
 .row-item.expanded .row-summary {
+  background: transparent;
+}
+
+.row-item.expanded .row-summary:hover {
   background: var(--bg-hover);
 }
 
@@ -813,12 +830,14 @@ html, body {
   color: var(--ink);
 }
 
-/* Expandable Detail Drawer */
+/* Expandable Detail Drawer (indented sub-card inside the row) */
 .row-drawer {
   display: none;
-  padding: 12px 16px 15px 60px;
-  background: var(--bg-inset);
-  border-top: 1px solid var(--border-subtle);
+  margin: 0 14px 14px 50px;
+  padding: 12px 14px;
+  background: var(--bg-drawer);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   flex-direction: column;
   gap: 11px;
 }
