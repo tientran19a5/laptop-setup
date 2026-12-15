@@ -4,7 +4,7 @@
   <img src="setup-tool/assets/logo/logo.png" alt="Laptop Setup logo" width="140" />
 </p>
 
-Standalone Windows utility (`~843 KB` single `.exe`) for inspecting installed software and running unattended setups on a fresh Windows installation, alongside personal workstation dotfiles.
+Standalone Windows utility (`~829 KB` single `.exe`) for inspecting installed software and running unattended setups on a fresh Windows installation, alongside personal workstation dotfiles.
 
 ## Download
 
