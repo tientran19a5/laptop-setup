@@ -9,51 +9,59 @@ mod updater;
 mod win32;
 
 use catalog::APPS;
-use detector::{detect_app, DetectionStatus};
+use detector::{detect_app_with_ctx, DetectionStatus, ScanContext};
+use serde::Serialize;
 
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out
+#[derive(Serialize)]
+struct CliAppReport<'a> {
+    id: &'a str,
+    name: &'a str,
+    installed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    install_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exe_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    method: Option<String>,
 }
 
 fn run_cli_check() {
-    let mut items = Vec::new();
-    for app in APPS {
-        let status = detect_app(app, Some(app.default_custom_dir));
-        let item = match status {
+    win32::attach_parent_console_if_needed();
+    let ctx = ScanContext::capture();
+    let reports: Vec<CliAppReport<'_>> = APPS
+        .iter()
+        .map(|app| match detect_app_with_ctx(app, Some(app.default_custom_dir), &ctx) {
             DetectionStatus::Installed {
                 version,
                 install_dir,
                 exe_path,
                 method,
-            } => format!(
-                "{{\"id\":\"{}\",\"name\":\"{}\",\"installed\":true,\"version\":\"{}\",\"install_dir\":\"{}\",\"exe_path\":\"{}\",\"method\":\"{}\"}}",
-                json_escape(app.id),
-                json_escape(app.name),
-                json_escape(&version),
-                json_escape(&install_dir),
-                json_escape(&exe_path),
-                json_escape(&method),
-            ),
-            _ => format!(
-                "{{\"id\":\"{}\",\"name\":\"{}\",\"installed\":false}}",
-                json_escape(app.id),
-                json_escape(app.name),
-            ),
-        };
-        items.push(item);
-    }
-    println!("[{}]", items.join(","));
+            } => CliAppReport {
+                id: app.id,
+                name: app.name,
+                installed: true,
+                version: Some(version),
+                install_dir: Some(install_dir),
+                exe_path: Some(exe_path),
+                method: Some(method),
+            },
+            _ => CliAppReport {
+                id: app.id,
+                name: app.name,
+                installed: false,
+                version: None,
+                install_dir: None,
+                exe_path: None,
+                method: None,
+            },
+        })
+        .collect();
+    println!(
+        "{}",
+        serde_json::to_string(&reports).unwrap_or_else(|_| "[]".to_string())
+    );
 }
 
 fn main() {

@@ -1,6 +1,6 @@
 # Laptop Setup
 
-Standalone Windows utility (`~716 KB` single `.exe`) for inspecting installed software and running unattended setups on a fresh Windows installation, alongside personal workstation dotfiles.
+Standalone Windows utility (`~773 KB` single `.exe`) for inspecting installed software and running unattended setups on a fresh Windows installation, alongside personal workstation dotfiles.
 
 ## Download
 

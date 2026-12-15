@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 #![allow(non_snake_case)]
 #![allow(non_camel_case_types)]
+#![allow(clippy::upper_case_acronyms)]
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -27,12 +28,42 @@ pub const SW_SHOW: i32 = 5;
 pub const BIF_RETURNONLYFSDIRS: UINT = 0x0001;
 pub const BIF_NEWDIALOGSTYLE: UINT = 0x0040;
 pub const COINIT_APARTMENTTHREADED: DWORD = 0x2;
+pub const CLSCTX_INPROC_SERVER: DWORD = 0x1;
+pub const FOS_NOCHANGEDIR: DWORD = 0x0000_0008;
+pub const FOS_PICKFOLDERS: DWORD = 0x0000_0020;
+pub const FOS_FORCEFILESYSTEM: DWORD = 0x0000_0040;
+pub const FOS_PATHMUSTEXIST: DWORD = 0x0000_0800;
+pub const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
+pub const STD_OUTPUT_HANDLE: DWORD = 0xFFFF_FFF5;
+pub const ATTACH_PARENT_PROCESS: DWORD = 0xFFFF_FFFF;
 
 pub const CF_UNICODETEXT: UINT = 13;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 pub const MB_OKCANCEL: UINT = 0x0000_0001;
 pub const MB_ICONINFORMATION: UINT = 0x0000_0040;
 pub const IDOK: i32 = 1;
+
+#[repr(C)]
+pub struct GUID {
+    pub data1: u32,
+    pub data2: u16,
+    pub data3: u16,
+    pub data4: [u8; 8],
+}
+
+const CLSID_FILE_OPEN_DIALOG: GUID = GUID {
+    data1: 0xDC1C_5A9C,
+    data2: 0xE88A,
+    data3: 0x4DDE,
+    data4: [0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7],
+};
+
+const IID_I_FILE_OPEN_DIALOG: GUID = GUID {
+    data1: 0xD57C_7288,
+    data2: 0xD4AD,
+    data3: 0x4768,
+    data4: [0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60],
+};
 
 #[repr(C)]
 pub struct BROWSEINFOW {
@@ -66,6 +97,9 @@ struct VS_FIXEDFILEINFO {
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetUserDefaultLocaleName(lpLocaleName: *mut u16, cchLocaleName: i32) -> i32;
+    pub fn ExpandEnvironmentStringsW(lpSrc: *const u16, lpDst: *mut u16, nSize: DWORD) -> DWORD;
+    pub fn GetStdHandle(nStdHandle: DWORD) -> *mut c_void;
+    pub fn AttachConsole(dwProcessId: DWORD) -> BOOL;
     pub fn GlobalAlloc(uFlags: UINT, dwBytes: usize) -> HGLOBAL;
     pub fn GlobalLock(hMem: HGLOBAL) -> *mut c_void;
     pub fn GlobalUnlock(hMem: HGLOBAL) -> BOOL;
@@ -80,6 +114,16 @@ extern "system" {
         ulOptions: DWORD,
         samDesired: DWORD,
         phkResult: *mut HKEY,
+    ) -> i32;
+    pub fn RegEnumKeyExW(
+        hKey: HKEY,
+        dwIndex: DWORD,
+        lpName: *mut u16,
+        lpcchName: *mut DWORD,
+        lpReserved: *mut DWORD,
+        lpClass: *mut u16,
+        lpcchClass: *mut DWORD,
+        lpftLastWriteTime: *mut c_void,
     ) -> i32;
     pub fn RegQueryValueExW(
         hKey: HKEY,
@@ -109,6 +153,13 @@ extern "system" {
 #[link(name = "ole32")]
 extern "system" {
     pub fn CoInitializeEx(pvReserved: *mut c_void, dwCoInit: DWORD) -> i32;
+    pub fn CoCreateInstance(
+        rclsid: *const GUID,
+        pUnkOuter: *mut c_void,
+        dwClsContext: DWORD,
+        riid: *const GUID,
+        ppv: *mut *mut c_void,
+    ) -> i32;
     pub fn CoUninitialize();
     pub fn CoTaskMemFree(pv: *mut c_void);
 }
@@ -153,43 +204,80 @@ pub fn from_wide(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..len])
 }
 
-/// Expands Windows `%VAR%` environment placeholders using process env vars (case-insensitive).
-pub fn expand_env_vars(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let chars: Vec<char> = input.chars().collect();
-    let mut i = 0;
-
-    while i < chars.len() {
-        if chars[i] == '%' {
-            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '%') {
-                let end = i + 1 + rel_end;
-                let var_name: String = chars[i + 1..end].iter().collect();
-                if !var_name.is_empty() {
-                    if let Some(val) = get_env_case_insensitive(&var_name) {
-                        out.push_str(&val);
-                        i = end + 1;
-                        continue;
-                    }
-                }
-            }
+/// Attaches stdout to the parent console in interactive terminals without clobbering piped stdout.
+pub fn attach_parent_console_if_needed() {
+    const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+    unsafe {
+        let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
+        if stdout.is_null() || stdout == INVALID_HANDLE_VALUE {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
         }
-        out.push(chars[i]);
-        i += 1;
     }
-    out
 }
 
-fn get_env_case_insensitive(name: &str) -> Option<String> {
-    if let Ok(val) = std::env::var(name) {
-        return Some(val);
+/// Expands Windows `%VAR%` environment placeholders natively via `ExpandEnvironmentStringsW`.
+pub fn expand_env_vars(input: &str) -> String {
+    if !input.contains('%') {
+        return input.to_string();
     }
-    let target = name.to_lowercase();
-    for (k, v) in std::env::vars() {
-        if k.to_lowercase() == target {
-            return Some(v);
+    let src = to_wide(input);
+    unsafe {
+        let needed = ExpandEnvironmentStringsW(src.as_ptr(), null_mut(), 0);
+        if needed == 0 {
+            return input.to_string();
+        }
+        let mut buf = vec![0u16; needed as usize];
+        let written = ExpandEnvironmentStringsW(src.as_ptr(), buf.as_mut_ptr(), needed);
+        if written > 0 && written <= needed {
+            from_wide(&buf)
+        } else {
+            input.to_string()
         }
     }
-    None
+}
+
+fn reg_query_string_handle(hkey: HKEY, value_w: &[u16]) -> Option<String> {
+    let mut data_type: DWORD = 0;
+    let mut size_bytes: DWORD = 0;
+    let q1 = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            null_mut(),
+            &mut data_type,
+            null_mut(),
+            &mut size_bytes,
+        )
+    };
+    if q1 != 0 || size_bytes == 0 || (data_type != REG_SZ && data_type != REG_EXPAND_SZ) {
+        return None;
+    }
+
+    let mut buf: Vec<u16> = vec![0; (size_bytes as usize / 2) + 2];
+    let mut actual_bytes: DWORD = (buf.len() * 2) as DWORD;
+    let q2 = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            null_mut(),
+            &mut data_type,
+            buf.as_mut_ptr() as *mut u8,
+            &mut actual_bytes,
+        )
+    };
+    if q2 != 0 {
+        return None;
+    }
+
+    let raw = from_wide(&buf).trim().to_string();
+    if raw.is_empty() {
+        return None;
+    }
+    if data_type == REG_EXPAND_SZ || raw.contains('%') {
+        Some(expand_env_vars(&raw))
+    } else {
+        Some(raw)
+    }
 }
 
 /// Reads a `REG_SZ` or `REG_EXPAND_SZ` string from Windows Registry, checking 64-bit then 32-bit view.
@@ -211,89 +299,235 @@ pub fn reg_read_string(root: HKEY, subkey: &str, value_name: &str) -> Option<Str
         if status != 0 {
             continue;
         }
-
-        let mut data_type: DWORD = 0;
-        let mut size_bytes: DWORD = 0;
-        let q1 = unsafe {
-            RegQueryValueExW(
-                hkey,
-                value_w.as_ptr(),
-                null_mut(),
-                &mut data_type,
-                null_mut(),
-                &mut size_bytes,
-            )
-        };
-
-        if q1 != 0 || size_bytes == 0 || (data_type != REG_SZ && data_type != REG_EXPAND_SZ) {
-            unsafe {
-                RegCloseKey(hkey);
-            }
-            continue;
-        }
-
-        let mut buf: Vec<u16> = vec![0; (size_bytes as usize / 2) + 2];
-        let mut actual_bytes: DWORD = (buf.len() * 2) as DWORD;
-        let q2 = unsafe {
-            RegQueryValueExW(
-                hkey,
-                value_w.as_ptr(),
-                null_mut(),
-                &mut data_type,
-                buf.as_mut_ptr() as *mut u8,
-                &mut actual_bytes,
-            )
-        };
+        let result = reg_query_string_handle(hkey, &value_w);
         unsafe {
             RegCloseKey(hkey);
         }
-
-        if q2 == 0 {
-            let raw = from_wide(&buf).trim().to_string();
-            if !raw.is_empty() {
-                if data_type == REG_EXPAND_SZ || raw.contains('%') {
-                    return Some(expand_env_vars(&raw));
-                }
-                return Some(raw);
-            }
+        if result.is_some() {
+            return result;
         }
     }
 
     None
 }
 
-pub fn browse_for_folder(title: &str) -> Option<String> {
+#[derive(Debug, Clone)]
+pub struct UninstallEntry {
+    pub display_name: String,
+    pub publisher: Option<String>,
+    pub display_version: Option<String>,
+    pub install_location: Option<String>,
+    pub display_icon: Option<String>,
+}
+
+/// Enumerates all `Uninstall` entries across HKCU (64-bit) and HKLM (64-bit + 32-bit) in one pass.
+pub fn enumerate_uninstall_entries() -> Vec<UninstallEntry> {
+    let uninstall_w = to_wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall");
+    let val_display_name = to_wide("DisplayName");
+    let val_publisher = to_wide("Publisher");
+    let val_display_version = to_wide("DisplayVersion");
+    let val_install_location = to_wide("InstallLocation");
+    let val_display_icon = to_wide("DisplayIcon");
+
+    let mut entries = Vec::new();
+    let mut name_buf = [0u16; 256];
+
+    for (root, view_flag) in [
+        (HKEY_CURRENT_USER, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+    ] {
+        let mut parent_hkey: HKEY = 0;
+        let open_res = unsafe {
+            RegOpenKeyExW(
+                root,
+                uninstall_w.as_ptr(),
+                0,
+                KEY_READ | view_flag,
+                &mut parent_hkey,
+            )
+        };
+        if open_res != 0 {
+            continue;
+        }
+
+        let mut index: DWORD = 0;
+        loop {
+            let mut name_len: DWORD = name_buf.len() as DWORD;
+            let enum_res = unsafe {
+                RegEnumKeyExW(
+                    parent_hkey,
+                    index,
+                    name_buf.as_mut_ptr(),
+                    &mut name_len,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                )
+            };
+            if enum_res == 259 {
+                break;
+            }
+            index += 1;
+            if enum_res != 0 {
+                continue;
+            }
+
+            let mut sub_hkey: HKEY = 0;
+            let sub_open = unsafe {
+                RegOpenKeyExW(
+                    parent_hkey,
+                    name_buf.as_ptr(),
+                    0,
+                    KEY_READ | view_flag,
+                    &mut sub_hkey,
+                )
+            };
+            if sub_open != 0 {
+                continue;
+            }
+
+            if let Some(display_name) = reg_query_string_handle(sub_hkey, &val_display_name) {
+                entries.push(UninstallEntry {
+                    display_name,
+                    publisher: reg_query_string_handle(sub_hkey, &val_publisher),
+                    display_version: reg_query_string_handle(sub_hkey, &val_display_version),
+                    install_location: reg_query_string_handle(sub_hkey, &val_install_location),
+                    display_icon: reg_query_string_handle(sub_hkey, &val_display_icon),
+                });
+            }
+
+            unsafe {
+                RegCloseKey(sub_hkey);
+            }
+        }
+
+        unsafe {
+            RegCloseKey(parent_hkey);
+        }
+    }
+
+    entries
+}
+
+unsafe fn com_vtable_slot<T: Copy>(obj: *mut c_void, slot: usize) -> T {
+    debug_assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<usize>());
+    let vtbl = *(obj as *const *const usize);
+    std::mem::transmute_copy(&*vtbl.add(slot))
+}
+
+unsafe fn com_release(obj: *mut c_void) {
+    if !obj.is_null() {
+        let release: extern "system" fn(*mut c_void) -> u32 = com_vtable_slot(obj, 2);
+        release(obj);
+    }
+}
+
+unsafe fn browse_modern_file_dialog(owner: HWND, title_w: &[u16]) -> Result<Option<String>, ()> {
+    let mut dialog: *mut c_void = null_mut();
+    let hr = CoCreateInstance(
+        &CLSID_FILE_OPEN_DIALOG,
+        null_mut(),
+        CLSCTX_INPROC_SERVER,
+        &IID_I_FILE_OPEN_DIALOG,
+        &mut dialog,
+    );
+    if hr < 0 || dialog.is_null() {
+        return Err(());
+    }
+
+    let get_options: extern "system" fn(*mut c_void, *mut DWORD) -> i32 =
+        com_vtable_slot(dialog, 10);
+    let set_options: extern "system" fn(*mut c_void, DWORD) -> i32 = com_vtable_slot(dialog, 9);
+    let set_title: extern "system" fn(*mut c_void, *const u16) -> i32 =
+        com_vtable_slot(dialog, 17);
+    let show: extern "system" fn(*mut c_void, HWND) -> i32 = com_vtable_slot(dialog, 3);
+    let get_result: extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
+        com_vtable_slot(dialog, 20);
+
+    let mut opts: DWORD = 0;
+    if get_options(dialog, &mut opts) >= 0 {
+        let _ = set_options(
+            dialog,
+            opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR,
+        );
+    }
+    let _ = set_title(dialog, title_w.as_ptr());
+
+    let show_hr = show(dialog, owner);
+    if show_hr < 0 {
+        com_release(dialog);
+        return Ok(None);
+    }
+
+    let mut shell_item: *mut c_void = null_mut();
+    let res_hr = get_result(dialog, &mut shell_item);
+    com_release(dialog);
+    if res_hr < 0 || shell_item.is_null() {
+        return Ok(None);
+    }
+
+    let get_display_name: extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32 =
+        com_vtable_slot(shell_item, 5);
+    let mut path_ptr: *mut u16 = null_mut();
+    let name_hr = get_display_name(shell_item, SIGDN_FILESYSPATH, &mut path_ptr);
+    com_release(shell_item);
+    if name_hr < 0 || path_ptr.is_null() {
+        return Ok(None);
+    }
+
+    let mut len = 0usize;
+    while *path_ptr.add(len) != 0 {
+        len += 1;
+    }
+    let slice = std::slice::from_raw_parts(path_ptr, len);
+    let path = String::from_utf16_lossy(slice).trim().to_string();
+    CoTaskMemFree(path_ptr as *mut c_void);
+    if path.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(path))
+    }
+}
+
+pub fn browse_for_folder(owner: HWND, title: &str) -> Option<String> {
     let title_w = to_wide(title);
     let mut display_buf = [0u16; 260];
     unsafe {
         let hr = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
-        let mut bi = BROWSEINFOW {
-            hwndOwner: null_mut(),
-            pidlRoot: null(),
-            pszDisplayName: display_buf.as_mut_ptr(),
-            lpszTitle: title_w.as_ptr(),
-            ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
-            lpfn: null(),
-            lParam: 0,
-            iImage: 0,
-        };
-        let pidl = SHBrowseForFolderW(&mut bi);
-        let result = if !pidl.is_null() {
-            let mut path_buf = [0u16; 1024];
-            let ok = SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr());
-            CoTaskMemFree(pidl);
-            if ok != 0 {
-                let s = from_wide(&path_buf).trim().to_string();
-                if s.is_empty() {
-                    None
+        let result = match browse_modern_file_dialog(owner, &title_w) {
+            Ok(picked) => picked,
+            Err(()) => {
+                let mut bi = BROWSEINFOW {
+                    hwndOwner: owner,
+                    pidlRoot: null(),
+                    pszDisplayName: display_buf.as_mut_ptr(),
+                    lpszTitle: title_w.as_ptr(),
+                    ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+                    lpfn: null(),
+                    lParam: 0,
+                    iImage: 0,
+                };
+                let pidl = SHBrowseForFolderW(&mut bi);
+                if !pidl.is_null() {
+                    let mut path_buf = [0u16; 1024];
+                    let ok = SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr());
+                    CoTaskMemFree(pidl);
+                    if ok != 0 {
+                        let s = from_wide(&path_buf).trim().to_string();
+                        if s.is_empty() {
+                            None
+                        } else {
+                            Some(s)
+                        }
+                    } else {
+                        None
+                    }
                 } else {
-                    Some(s)
+                    None
                 }
-            } else {
-                None
             }
-        } else {
-            None
         };
         if hr >= 0 {
             CoUninitialize();
@@ -400,6 +634,30 @@ pub fn ask_install_webview2() -> bool {
     ans == IDOK
 }
 
+fn format_fixed_version(ms: DWORD, ls: DWORD) -> Option<String> {
+    let major = (ms >> 16) & 0xFFFF;
+    let minor = ms & 0xFFFF;
+    let patch = (ls >> 16) & 0xFFFF;
+    let build = ls & 0xFFFF;
+    if major == 0 && minor == 0 && patch == 0 && build == 0 {
+        return None;
+    }
+    if build == 0 {
+        Some(format!("{}.{}.{}", major, minor, patch))
+    } else {
+        Some(format!("{}.{}.{}.{}", major, minor, patch, build))
+    }
+}
+
+pub fn resolve_pe_version(
+    file_ms: DWORD,
+    file_ls: DWORD,
+    prod_ms: DWORD,
+    prod_ls: DWORD,
+) -> Option<String> {
+    format_fixed_version(file_ms, file_ls).or_else(|| format_fixed_version(prod_ms, prod_ls))
+}
+
 /// Reads the PE `VS_FIXEDFILEINFO` version directly from an `.exe` file without spawning it.
 pub fn read_exe_file_version(path: &std::path::Path) -> Option<String> {
     let path_w = to_wide(&path.to_string_lossy());
@@ -431,17 +689,50 @@ pub fn read_exe_file_version(path: &std::path::Path) -> Option<String> {
         if ffi.dwSignature != 0xFEEF_04BD {
             return None;
         }
-        let major = (ffi.dwFileVersionMS >> 16) & 0xFFFF;
-        let minor = ffi.dwFileVersionMS & 0xFFFF;
-        let patch = (ffi.dwFileVersionLS >> 16) & 0xFFFF;
-        let build = ffi.dwFileVersionLS & 0xFFFF;
-        if major == 0 && minor == 0 && patch == 0 && build == 0 {
-            return None;
-        }
-        if build == 0 {
-            Some(format!("{}.{}.{}", major, minor, patch))
-        } else {
-            Some(format!("{}.{}.{}.{}", major, minor, patch, build))
-        }
+        resolve_pe_version(
+            ffi.dwFileVersionMS,
+            ffi.dwFileVersionLS,
+            ffi.dwProductVersionMS,
+            ffi.dwProductVersionLS,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_fixed_version_and_product_fallback() {
+        assert_eq!(
+            resolve_pe_version(0x0001_0002, 0x0003_0000, 0, 0),
+            Some("1.2.3".to_string())
+        );
+        assert_eq!(
+            resolve_pe_version(0x0001_0002, 0x0003_0004, 0, 0),
+            Some("1.2.3.4".to_string())
+        );
+        assert_eq!(resolve_pe_version(0, 0, 0, 0), None);
+        assert_eq!(
+            resolve_pe_version(0, 0, 0x001A_000B, 0),
+            Some("26.11.0".to_string())
+        );
+    }
+
+    #[test]
+    fn test_expand_env_vars_fast_path_and_unset() {
+        assert_eq!(
+            expand_env_vars(r"C:\Installers\Anki"),
+            r"C:\Installers\Anki"
+        );
+        std::env::set_var("LAPTOP_SETUP_W32_TEST", r"C:\FastPath");
+        assert_eq!(
+            expand_env_vars(r"%laptop_setup_w32_test%\Apps"),
+            r"C:\FastPath\Apps"
+        );
+        assert_eq!(
+            expand_env_vars(r"%UNSET_XYZ_VAR_999%\Apps"),
+            r"%UNSET_XYZ_VAR_999%\Apps"
+        );
     }
 }

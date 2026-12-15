@@ -24,6 +24,7 @@ struct CheckCache {
     last_checked_at: Option<Instant>,
     last_evaluated_commit: Option<String>,
     detected_commit: Option<String>,
+    expected_exe_blob_sha: Option<String>,
 }
 
 fn cache() -> &'static Mutex<CheckCache> {
@@ -33,6 +34,7 @@ fn cache() -> &'static Mutex<CheckCache> {
             last_checked_at: None,
             last_evaluated_commit: None,
             detected_commit: None,
+            expected_exe_blob_sha: None,
         })
     })
 }
@@ -267,6 +269,9 @@ fn fetch_text_with_curl(url: &str) -> Option<String> {
         .args([
             "-sL",
             "--fail",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
             "--connect-timeout",
             "8",
             "-H",
@@ -305,7 +310,7 @@ pub fn start_background_update_watcher(bus: EventBus) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(30));
-            check_self_update_Internal(&bus, false);
+            check_self_update_internal(&bus, false);
         }
     });
 }
@@ -313,12 +318,28 @@ pub fn start_background_update_watcher(bus: EventBus) {
 /// Triggers an asynchronous self-update check (`force = true` bypasses the commit-cache & cooldown, used on Rescan).
 pub fn check_self_update_async(bus: EventBus, force: bool) {
     std::thread::spawn(move || {
-        check_self_update_Internal(&bus, force);
+        check_self_update_internal(&bus, force);
     });
 }
 
-#[allow(non_snake_case)]
-fn check_self_update_Internal(bus: &EventBus, force: bool) {
+fn fetch_remote_exe_blob_sha(git_ref: &str) -> Option<String> {
+    for &slug in REPO_SLUGS {
+        let api_url = format!(
+            "https://api.github.com/repos/{}/contents/release/laptop-setup.exe?ref={}",
+            slug, git_ref
+        );
+        if let Some(api_json) = fetch_text_with_curl(&api_url) {
+            if let Some(sha) = extract_json_string_field(&api_json, "sha") {
+                if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Some(sha.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn check_self_update_internal(bus: &EventBus, force: bool) {
     if !force {
         if let Ok(guard) = cache().lock() {
             if let Some(prev) = guard.last_checked_at {
@@ -375,6 +396,9 @@ fn check_self_update_Internal(bus: &EventBus, force: bool) {
 
     if let Some(ref sha) = head_sha {
         if let Ok(mut guard) = cache().lock() {
+            if guard.detected_commit.as_deref() != Some(sha.as_str()) {
+                guard.expected_exe_blob_sha = None;
+            }
             guard.last_evaluated_commit = Some(sha.clone());
             guard.detected_commit = Some(sha.clone());
         }
@@ -409,37 +433,42 @@ fn check_self_update_Internal(bus: &EventBus, force: bool) {
     };
     let local_sha = git_blob_sha1_hex(&local_bytes);
 
-    for &slug in REPO_SLUGS {
-        let api_url = format!(
-            "https://api.github.com/repos/{}/contents/release/laptop-setup.exe?ref={}",
-            slug, git_ref
-        );
-        if let Some(api_json) = fetch_text_with_curl(&api_url) {
-            if let Some(remote_sha) = extract_json_string_field(&api_json, "sha") {
-                if remote_sha.len() == 40 && !remote_sha.eq_ignore_ascii_case(&local_sha) {
-                    let label = remote_ver
-                        .map(|v| crate::tr!("v{} (build mới)", "v{} (new build)", v))
-                        .unwrap_or_else(|| crate::tr!("bản mới nhất", "latest"));
-                    bus.push(WorkerEvent::Log(crate::tr!(
-                        "✨ Đã có bản build Laptop Setup mới trên GitHub ({})",
-                        "✨ A new Laptop Setup build is available on GitHub ({})",
-                        label
-                    )));
-                    bus.push(WorkerEvent::SelfUpdateAvailable {
-                        remote_version: label,
-                    });
-                }
-                break;
-            }
-        }
+    let Some(remote_sha) = fetch_remote_exe_blob_sha(git_ref) else {
+        return;
+    };
+    if let Ok(mut guard) = cache().lock() {
+        guard.expected_exe_blob_sha = Some(remote_sha.clone());
+    }
+    if !remote_sha.eq_ignore_ascii_case(&local_sha) {
+        let label = remote_ver
+            .map(|v| crate::tr!("v{} (build mới)", "v{} (new build)", v))
+            .unwrap_or_else(|| crate::tr!("bản mới nhất", "latest"));
+        bus.push(WorkerEvent::Log(crate::tr!(
+            "✨ Đã có bản build Laptop Setup mới trên GitHub ({})",
+            "✨ A new Laptop Setup build is available on GitHub ({})",
+            label
+        )));
+        bus.push(WorkerEvent::SelfUpdateAvailable {
+            remote_version: label,
+        });
     }
 }
 
-pub fn is_valid_pe_executable(path: &Path) -> bool {
+pub fn verify_update_binary_bytes(bytes: &[u8], expected_sha: Option<&str>) -> bool {
+    if bytes.len() <= 200_000 || !bytes.starts_with(b"MZ") {
+        return false;
+    }
+    if let Some(expected) = expected_sha {
+        return git_blob_sha1_hex(bytes).eq_ignore_ascii_case(expected);
+    }
+    true
+}
+
+fn verify_update_binary(path: &Path, expected_sha: Option<&str>) -> bool {
     let Ok(bytes) = fs::read(path) else {
         return false;
     };
-    bytes.len() > 200_000 && bytes.starts_with(b"MZ")
+    verify_update_binary_bytes(&bytes, expected_sha)
 }
 
 pub fn perform_self_update_async(bus: EventBus) {
@@ -469,6 +498,15 @@ pub fn perform_self_update_async(bus: EventBus) {
             .or_else(|| cache().lock().ok().and_then(|g| g.detected_commit.clone()))
             .unwrap_or_else(|| "main".to_string());
 
+        let cached_sha = cache().lock().ok().and_then(|g| {
+            if g.detected_commit.as_deref() == Some(git_ref.as_str()) {
+                g.expected_exe_blob_sha.clone()
+            } else {
+                None
+            }
+        });
+        let expected_sha = cached_sha.or_else(|| fetch_remote_exe_blob_sha(&git_ref));
+
         let new_str = new_exe.to_string_lossy().to_string();
         let mut downloaded = false;
 
@@ -492,6 +530,9 @@ pub fn perform_self_update_async(bus: EventBus) {
                     "--fail",
                     "--silent",
                     "--show-error",
+                    "--proto",
+                    "=https",
+                    "--tlsv1.2",
                     "--retry",
                     "3",
                     "--retry-delay",
@@ -511,7 +552,7 @@ pub fn perform_self_update_async(bus: EventBus) {
                 .map(|s| s.success())
                 .unwrap_or(false);
 
-            if ok && is_valid_pe_executable(&new_exe) {
+            if ok && verify_update_binary(&new_exe, expected_sha.as_deref()) {
                 downloaded = true;
                 break;
             }
@@ -601,5 +642,24 @@ edition = "2021"
             extract_main_head_sha(pkt),
             Some("8c3533cccf693f1b984f23c1cc85c36d94189c8a".to_string())
         );
+    }
+
+    #[test]
+    fn test_verify_update_binary_bytes() {
+        let mut pe = vec![0u8; 250_000];
+        pe[0] = b'M';
+        pe[1] = b'Z';
+        let sha = git_blob_sha1_hex(&pe);
+
+        assert!(verify_update_binary_bytes(&pe, Some(&sha)));
+        assert!(!verify_update_binary_bytes(
+            &pe,
+            Some("0000000000000000000000000000000000000000")
+        ));
+        assert!(verify_update_binary_bytes(&pe, None));
+
+        let mut html = vec![b'<'; 250_000];
+        html[..15].copy_from_slice(b"<!DOCTYPE html>");
+        assert!(!verify_update_binary_bytes(&html, None));
     }
 }

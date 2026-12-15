@@ -33,7 +33,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.3.5</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.3.6</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -241,7 +241,7 @@
   const focusedInputs = new Set();
   const userEditedInputs = new Set();
   let dismissedVersion = null;
-  let lastLogCount = 0;
+  let lastLogSeq = -1;
   const splashStart = performance.now();
   let splashDone = false;
 
@@ -501,27 +501,15 @@
       if (show) visibleCount++;
       rowEl.classList.toggle('expanded', expandedIds.has(id));
 
-      document.getElementById('name-' + id).textContent = a.name;
-      document.getElementById('cat-' + id).textContent = localized(a, 'category');
-      document.getElementById('desc-' + id).textContent = localized(a, 'description');
-      document.getElementById('pkg-' + id).textContent = a.winget_id;
-
-      rowEl.querySelector('[data-role="lbl-ver"]').textContent = T('telVersion');
-      rowEl.querySelector('[data-role="lbl-method"]').textContent = T('telMethod');
-      rowEl.querySelector('[data-role="lbl-dir"]').textContent = T('telDir');
-      rowEl.querySelector('[data-role="lbl-dirinput"]').textContent = T('dirLabel');
-      rowEl.querySelector('[data-role="btn-browse"]').textContent = T('browse');
-      rowEl.querySelector('[data-role="btn-default"]').textContent = T('dirDefault');
-      rowEl.querySelector('[data-role="btn-reinstall"]').textContent = T('reinstall');
-
       const dirEl = document.getElementById('dir-' + id);
-      dirEl.placeholder = T('dirPh');
       if (!focusedInputs.has(id) && !userEditedInputs.has(id)) {
         dirEl.value = a.custom_dir || '';
       }
 
       const isBusy = a.status_kind === 'checking' || a.status_kind === 'installing' || a.status_kind === 'queued';
       const isLocked = a.status_kind === 'installing' || a.status_kind === 'queued';
+      const pctVal = typeof a.percent === 'number' ? Math.min(100, Math.max(0, Math.round(a.percent))) : null;
+      const effectiveDir = dirEl.value.trim();
 
       const chkEl = document.getElementById('chk-' + id);
       chkEl.disabled = isLocked;
@@ -532,69 +520,99 @@
       document.getElementById('default-' + id).disabled = isLocked;
       document.getElementById('reinstall-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
 
-      const chipEl = document.getElementById('chip-' + id);
-      const chipTxt = document.getElementById('chip-txt-' + id);
-      const infoEl = document.getElementById('info-' + id);
-      const telVer = document.getElementById('tel-ver-' + id);
-      const telMethod = document.getElementById('tel-method-' + id);
-      const telDir = document.getElementById('tel-dir-' + id);
-      const errBox = document.getElementById('err-' + id);
-      errBox.style.display = 'none';
+      const rowSig = [
+        curLang,
+        a.status_kind,
+        a.version || '',
+        a.install_dir || '',
+        a.method || '',
+        a.step_text || '',
+        pctVal === null ? '' : pctVal,
+        a.error_text || '',
+        effectiveDir,
+      ].join('\u0001');
 
-      if (a.status_kind === 'installed') {
-        chipEl.className = 'chip ready';
-        chipTxt.textContent = T('chipInstalled');
-        infoEl.innerHTML = `<div class="info-main">
-          <span class="ver-tag">${escapeHtml(versionLabel(a.version || ''))}</span>
-          <span class="path-preview" title="${escapeHtml(a.install_dir || '')}">${escapeHtml(a.install_dir || '')}</span>
-        </div>`;
-        telVer.textContent = versionLabel(a.version || '');
-        telVer.className = 'telemetry-value';
-        telMethod.textContent = methodLabel(a.method);
-        telMethod.className = 'telemetry-value';
-        telDir.textContent = a.install_dir || '—';
-        telDir.title = a.install_dir || '';
-        telDir.className = 'telemetry-value mono';
-      } else if (a.status_kind === 'not_installed') {
-        chipEl.className = 'chip warn';
-        chipTxt.textContent = T('chipMissing');
-        const targetPreview = dirEl.value.trim() ? T('target', { dir: dirEl.value.trim() }) : T('targetDefault');
-        infoEl.innerHTML = `<div class="info-main">
-          <span class="path-preview muted" title="${escapeHtml(targetPreview)}">${escapeHtml(targetPreview)}</span>
-        </div>`;
-        telVer.textContent = T('none');
-        telVer.className = 'telemetry-value muted';
-        telMethod.textContent = T('scanned3');
-        telMethod.className = 'telemetry-value muted';
-        telDir.textContent = T('notFound');
-        telDir.className = 'telemetry-value muted';
-      } else if (a.status_kind === 'queued') {
-        chipEl.className = 'chip queued';
-        chipTxt.textContent = T('chipQueued');
-        infoEl.innerHTML = `<div class="info-main"><span class="path-preview muted">${escapeHtml(T('queuedInfo'))}</span></div>`;
-      } else if (a.status_kind === 'installing') {
-        chipEl.className = 'chip active';
-        chipTxt.textContent = T('chipInstalling');
-        const pctLabel = typeof a.percent === 'number' ? `${a.percent}%` : '';
-        const barHtml = typeof a.percent === 'number'
-          ? `<div class="progress-fill" style="width:${a.percent}%"></div>`
-          : `<div class="progress-indeterminate"></div>`;
-        infoEl.innerHTML = `
-          <div class="inline-prog-meta">
-            <span>${escapeHtml(a.step_text || T('installingInfo'))}</span>
-            <span>${pctLabel}</span>
-          </div>
-          <div class="progress-track">${barHtml}</div>`;
-      } else if (a.status_kind === 'failed') {
-        chipEl.className = 'chip danger';
-        chipTxt.textContent = T('chipFailed');
-        infoEl.innerHTML = `<div class="info-main"><span class="path-preview err">${escapeHtml(a.error_text || T('failedInfo'))}</span></div>`;
-        errBox.style.display = 'block';
-        errBox.textContent = a.error_text || T('errFallback');
-      } else {
-        chipEl.className = 'chip active';
-        chipTxt.textContent = T('chipScanning');
-        infoEl.innerHTML = `<div class="info-main"><span class="path-preview muted">${escapeHtml(T('checkingInfo'))}</span></div>`;
+      if (rowEl.dataset.rowSig !== rowSig) {
+        rowEl.dataset.rowSig = rowSig;
+
+        document.getElementById('name-' + id).textContent = a.name;
+        document.getElementById('cat-' + id).textContent = localized(a, 'category');
+        document.getElementById('desc-' + id).textContent = localized(a, 'description');
+        document.getElementById('pkg-' + id).textContent = a.winget_id;
+
+        rowEl.querySelector('[data-role="lbl-ver"]').textContent = T('telVersion');
+        rowEl.querySelector('[data-role="lbl-method"]').textContent = T('telMethod');
+        rowEl.querySelector('[data-role="lbl-dir"]').textContent = T('telDir');
+        rowEl.querySelector('[data-role="lbl-dirinput"]').textContent = T('dirLabel');
+        rowEl.querySelector('[data-role="btn-browse"]').textContent = T('browse');
+        rowEl.querySelector('[data-role="btn-default"]').textContent = T('dirDefault');
+        rowEl.querySelector('[data-role="btn-reinstall"]').textContent = T('reinstall');
+        dirEl.placeholder = T('dirPh');
+
+        const chipEl = document.getElementById('chip-' + id);
+        const chipTxt = document.getElementById('chip-txt-' + id);
+        const infoEl = document.getElementById('info-' + id);
+        const telVer = document.getElementById('tel-ver-' + id);
+        const telMethod = document.getElementById('tel-method-' + id);
+        const telDir = document.getElementById('tel-dir-' + id);
+        const errBox = document.getElementById('err-' + id);
+        errBox.style.display = 'none';
+
+        if (a.status_kind === 'installed') {
+          chipEl.className = 'chip ready';
+          chipTxt.textContent = T('chipInstalled');
+          infoEl.innerHTML = `<div class="info-main">
+            <span class="ver-tag">${escapeHtml(versionLabel(a.version || ''))}</span>
+            <span class="path-preview" title="${escapeHtml(a.install_dir || '')}">${escapeHtml(a.install_dir || '')}</span>
+          </div>`;
+          telVer.textContent = versionLabel(a.version || '');
+          telVer.className = 'telemetry-value';
+          telMethod.textContent = methodLabel(a.method);
+          telMethod.className = 'telemetry-value';
+          telDir.textContent = a.install_dir || '—';
+          telDir.title = a.install_dir || '';
+          telDir.className = 'telemetry-value mono';
+        } else if (a.status_kind === 'not_installed') {
+          chipEl.className = 'chip warn';
+          chipTxt.textContent = T('chipMissing');
+          const targetPreview = effectiveDir ? T('target', { dir: effectiveDir }) : T('targetDefault');
+          infoEl.innerHTML = `<div class="info-main">
+            <span class="path-preview muted" title="${escapeHtml(targetPreview)}">${escapeHtml(targetPreview)}</span>
+          </div>`;
+          telVer.textContent = T('none');
+          telVer.className = 'telemetry-value muted';
+          telMethod.textContent = T('scanned3');
+          telMethod.className = 'telemetry-value muted';
+          telDir.textContent = T('notFound');
+          telDir.className = 'telemetry-value muted';
+        } else if (a.status_kind === 'queued') {
+          chipEl.className = 'chip queued';
+          chipTxt.textContent = T('chipQueued');
+          infoEl.innerHTML = `<div class="info-main"><span class="path-preview muted">${escapeHtml(T('queuedInfo'))}</span></div>`;
+        } else if (a.status_kind === 'installing') {
+          chipEl.className = 'chip active';
+          chipTxt.textContent = T('chipInstalling');
+          const pctLabel = pctVal !== null ? `${pctVal}%` : '';
+          const barHtml = pctVal !== null
+            ? `<div class="progress-fill" style="width:${pctVal}%"></div>`
+            : `<div class="progress-indeterminate"></div>`;
+          infoEl.innerHTML = `
+            <div class="inline-prog-meta">
+              <span>${escapeHtml(a.step_text || T('installingInfo'))}</span>
+              <span>${pctLabel}</span>
+            </div>
+            <div class="progress-track">${barHtml}</div>`;
+        } else if (a.status_kind === 'failed') {
+          chipEl.className = 'chip danger';
+          chipTxt.textContent = T('chipFailed');
+          infoEl.innerHTML = `<div class="info-main"><span class="path-preview err">${escapeHtml(a.error_text || T('failedInfo'))}</span></div>`;
+          errBox.style.display = 'block';
+          errBox.textContent = a.error_text || T('errFallback');
+        } else {
+          chipEl.className = 'chip active';
+          chipTxt.textContent = T('chipScanning');
+          infoEl.innerHTML = `<div class="info-main"><span class="path-preview muted">${escapeHtml(T('checkingInfo'))}</span></div>`;
+        }
       }
 
       const quickWrap = document.getElementById('quick-' + id);
@@ -641,8 +659,9 @@
     document.getElementById('btn-toggle-log').textContent =
       `${T('logBtn', { n: logs.length })} ${dockOpen ? '▾' : '▴'}`;
 
-    if (logs.length > 0 && logs.length !== lastLogCount) {
-      lastLogCount = logs.length;
+    const logSeq = typeof s.log_seq === 'number' ? s.log_seq : logs.length;
+    if (logs.length > 0 && logSeq !== lastLogSeq) {
+      lastLogSeq = logSeq;
       const logBody = document.getElementById('log-body');
       logBody.innerHTML = '';
       for (const line of logs) {

@@ -1,10 +1,12 @@
-#![allow(dead_code)]
-
 #[derive(Debug, Clone, Copy)]
 pub enum InstallerKind {
     InnoSetup { merge_tasks: &'static str },
     WixMsi { location_prop: &'static str },
-    StandardSilent { extra_args: &'static [&'static str] },
+    #[allow(dead_code)]
+    StandardSilent {
+        dir_arg_prefix: Option<&'static str>,
+        extra_args: &'static [&'static str],
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -12,6 +14,7 @@ pub struct AppSpec {
     pub id: &'static str,
     pub name: &'static str,
     pub icon_svg: &'static str,
+    #[allow(dead_code)]
     pub publisher: &'static str,
     pub category: &'static str,
     pub category_en: &'static str,
@@ -21,11 +24,13 @@ pub struct AppSpec {
     pub default_custom_dir: &'static str,
     pub folder_leaf_name: &'static str,
     pub uninstall_reg_subkeys: &'static [&'static str],
+    pub uninstall_name_prefixes: &'static [&'static str],
     pub standard_dirs: &'static [&'static str],
     pub exe_rel_path: &'static str,
     pub cli_shim_rel_paths: &'static [&'static str],
     pub cli_cmd: &'static str,
     pub package_json_rel_path: Option<&'static str>,
+    pub dist_info_pkg: Option<(&'static [&'static str], &'static str)>,
     pub github_latest_asset: Option<(&'static str, &'static str)>,
     pub direct_download_urls: &'static [&'static str],
     pub installer_filename: &'static str,
@@ -57,6 +62,7 @@ pub const APPS: &[AppSpec] = &[
             // System x86
             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{1287CAD5-7C8D-410D-88B9-0D1EE4A83FF2}_is1",
         ],
+        uninstall_name_prefixes: &["Microsoft Visual Studio Code"],
         standard_dirs: &[
             r"C:\Installers\Microsoft VS Code",
             r"C:\Resources\Applications\Microsoft VS Code",
@@ -68,6 +74,7 @@ pub const APPS: &[AppSpec] = &[
         cli_shim_rel_paths: &[r"bin\code.cmd", "code.cmd"],
         cli_cmd: "code.cmd",
         package_json_rel_path: Some(r"resources\app\package.json"),
+        dist_info_pkg: None,
         github_latest_asset: None,
         direct_download_urls: &[
             "https://code.visualstudio.com/sha/download?build=stable&os=win32-x64-user",
@@ -97,6 +104,7 @@ pub const APPS: &[AppSpec] = &[
             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{2814AA46-8475-4B5A-B9EB-47359B66EA3E}",
             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{0ECBD30F-8742-49FB-B29C-7C437FD4472F}",
         ],
+        uninstall_name_prefixes: &["Anki"],
         standard_dirs: &[
             r"C:\Installers\Anki",
             r"C:\Resources\Applications\Anki",
@@ -108,6 +116,7 @@ pub const APPS: &[AppSpec] = &[
         cli_shim_rel_paths: &[],
         cli_cmd: "anki.exe",
         package_json_rel_path: None,
+        dist_info_pkg: Some((&["app", "app_packages"], "anki")),
         github_latest_asset: Some((
             "https://api.github.com/repos/ankitects/anki/releases/latest",
             "-win-x64.msi",

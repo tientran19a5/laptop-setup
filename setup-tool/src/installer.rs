@@ -1,9 +1,13 @@
 use crate::catalog::{AppSpec, InstallerKind};
-use crate::detector::{check_winget_version, detect_app, DetectionStatus, CREATE_NO_WINDOW};
-use std::fs;
-use std::io::{BufRead, BufReader};
+use crate::detector::{
+    check_winget_version, detect_app, detect_app_with_ctx, DetectionStatus, ScanContext,
+    CREATE_NO_WINDOW,
+};
+use serde::Deserialize;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -71,14 +75,58 @@ impl EventBus {
 }
 
 pub fn sanitize_custom_dir(raw: &str) -> Result<Option<String>, String> {
-    let trimmed = raw.trim().trim_matches('"').trim();
+    let trimmed = raw
+        .trim()
+        .trim_matches('"')
+        .trim()
+        .trim_end_matches(['\\', '/']);
     if trimmed.is_empty() {
         return Ok(None);
     }
-    if trimmed.contains('"') {
-        return Err(crate::tr!("Đường dẫn cài đặt không được chứa dấu ngoặc kép (\").", "The install path must not contain double quotes (\")."));
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '"' | '<' | '>' | '|' | '?' | '*'))
+    {
+        return Err(crate::tr!(
+            "Đường dẫn cài đặt chứa ký tự không hợp lệ.",
+            "The install path contains invalid characters."
+        ));
     }
-    Ok(Some(trimmed.trim_end_matches(['\\', '/']).to_string()))
+
+    let path = Path::new(trimmed);
+    let mut has_prefix = false;
+    let mut has_root = false;
+    let mut has_normal = false;
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(_) => has_prefix = true,
+            Component::RootDir => has_root = true,
+            Component::Normal(seg) => {
+                if seg.to_string_lossy().contains(':') {
+                    return Err(crate::tr!(
+                        "Đường dẫn cài đặt chứa ký tự ':' không hợp lệ.",
+                        "The install path contains an invalid ':' character."
+                    ));
+                }
+                has_normal = true;
+            }
+            Component::ParentDir | Component::CurDir => {
+                return Err(crate::tr!(
+                    "Đường dẫn cài đặt phải là đường dẫn tuyệt đối chuẩn.",
+                    "The install path must be a normalized absolute path."
+                ));
+            }
+        }
+    }
+
+    if !has_prefix || !has_root || !has_normal {
+        return Err(crate::tr!(
+            "Đường dẫn cài đặt phải là thư mục tuyệt đối hợp lệ (ví dụ C:\\Installers\\App).",
+            "The install path must be a valid absolute folder (for example C:\\Installers\\App)."
+        ));
+    }
+
+    Ok(Some(trimmed.to_string()))
 }
 
 /// Builds Inno Setup arguments for direct execution and `--override` string for Winget.
@@ -112,51 +160,55 @@ pub fn build_inno_args(custom_dir: Option<&str>, merge_tasks: &str) -> (Vec<Stri
     (direct_args, override_parts.join(" "))
 }
 
-/// Builds `msiexec.exe` silent installation arguments for WiX / MSI packages.
-pub fn build_msi_args(msi_path: &Path, custom_dir: Option<&str>, location_prop: &str) -> Vec<String> {
+/// Builds `msiexec.exe` raw command-line tokens so paths with spaces are quoted properly (`PROP="C:\Path"`).
+pub fn build_msi_raw_args(
+    msi_path: &Path,
+    custom_dir: Option<&str>,
+    location_prop: &str,
+) -> Vec<String> {
     let mut args = vec![
         "/i".to_string(),
-        msi_path.to_string_lossy().to_string(),
+        format!("\"{}\"", msi_path.to_string_lossy()),
         "/qn".to_string(),
         "/norestart".to_string(),
     ];
     if let Some(dir) = custom_dir {
         if !dir.trim().is_empty() && !location_prop.trim().is_empty() {
-            args.push(format!("{}={}", location_prop, dir));
+            args.push(format!("{}=\"{}\"", location_prop, dir));
         }
     }
     args
 }
 
+#[derive(Deserialize)]
+struct GhRelease {
+    #[serde(default)]
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    browser_download_url: String,
+}
+
 /// Extracts a matching `"browser_download_url": "https://...<suffix>"` from GitHub Release JSON.
 pub fn extract_github_asset_url(json: &str, suffix: &str) -> Option<String> {
-    let needle = "\"browser_download_url\"";
+    let release: GhRelease = serde_json::from_str(json).ok()?;
     let suffix_lower = suffix.to_ascii_lowercase();
-    let mut search_from = 0;
-
-    while let Some(rel) = json[search_from..].find(needle) {
-        let after_key = search_from + rel + needle.len();
-        let rest = json[after_key..].trim_start();
-        if let Some(after_colon) = rest.strip_prefix(':') {
-            let val = after_colon.trim_start();
-            if let Some(inside) = val.strip_prefix('"') {
-                if let Some(end_q) = inside.find('"') {
-                    let url = &inside[..end_q];
-                    if url.to_ascii_lowercase().ends_with(&suffix_lower) {
-                        return Some(url.to_string());
-                    }
-                }
-            }
-        }
-        search_from = after_key;
-    }
-    None
+    release
+        .assets
+        .into_iter()
+        .map(|a| a.browser_download_url)
+        .find(|url| url.to_ascii_lowercase().ends_with(&suffix_lower))
 }
 
 fn resolve_github_latest_url(api_url: &str, suffix: &str) -> Option<String> {
     let out = Command::new("curl.exe")
         .args([
             "-sL",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
             "--connect-timeout",
             "8",
             "-H",
@@ -175,13 +227,14 @@ fn resolve_github_latest_url(api_url: &str, suffix: &str) -> Option<String> {
 
 pub fn scan_all_async(targets: Vec<(&'static AppSpec, String)>, bus: EventBus) {
     std::thread::spawn(move || {
+        let ctx = ScanContext::capture();
         for (spec, custom_dir) in targets {
             let hint = if custom_dir.trim().is_empty() {
                 None
             } else {
                 Some(custom_dir.as_str())
             };
-            let status = detect_app(spec, hint);
+            let status = detect_app_with_ctx(spec, hint, &ctx);
             match &status {
                 DetectionStatus::Installed {
                     version,
@@ -213,6 +266,31 @@ pub fn scan_all_async(targets: Vec<(&'static AppSpec, String)>, bus: EventBus) {
         let winget = check_winget_version();
         bus.push(WorkerEvent::WingetStatus(winget));
     });
+}
+
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn create(prefix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("{}-{}", prefix, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn is_installer_ok_code(code: Option<i32>) -> bool {
+    matches!(code, Some(0 | 3010 | 1641))
+}
+
+pub fn is_winget_ok_code(code: Option<i32>) -> bool {
+    matches!(code, Some(0)) || matches!(code.map(|c| c as u32), Some(0x8A15_002B | 0x8A15_0061))
 }
 
 pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: EventBus) {
@@ -277,7 +355,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                         wg_args.push(dir.to_string());
                     }
                 }
-                InstallerKind::StandardSilent { extra_args } => {
+                InstallerKind::StandardSilent { extra_args, .. } => {
                     if let Some(dir) = dir_hint {
                         wg_args.push("--location".to_string());
                         wg_args.push(dir.to_string());
@@ -324,8 +402,9 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                     let _ = h.join();
                 }
                 let exit_status = child.wait();
+                let exit_code = exit_status.as_ref().ok().and_then(|s| s.code());
                 let verified = detect_app(spec, dir_hint);
-                if verified.is_installed() {
+                if is_winget_ok_code(exit_code) && verified.is_installed() {
                     bus.push(WorkerEvent::Log(crate::tr!(
                         "✔ Cài đặt hoàn tất {} qua Winget!",
                         "✔ {} installed via Winget!",
@@ -338,9 +417,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                     return;
                 }
 
-                let code_note = exit_status
-                    .ok()
-                    .and_then(|s| s.code())
+                let code_note = exit_code
                     .map(|c| crate::tr!(" (mã thoát: 0x{:X})", " (exit code: 0x{:X})", c as u32))
                     .unwrap_or_default();
                 bus.push(WorkerEvent::Log(crate::tr!(
@@ -381,7 +458,8 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
             }
         }
 
-        let temp_path: PathBuf = std::env::temp_dir().join(spec.installer_filename);
+        let staging_dir = TempDirGuard(TempDirGuard::create("laptop-setup-dl"));
+        let temp_path: PathBuf = staging_dir.0.join(spec.installer_filename);
         let _ = fs::remove_file(&temp_path);
 
         if let Err(err) =
@@ -418,24 +496,34 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                     .output()
             }
             InstallerKind::WixMsi { location_prop } => {
-                let msi_args = build_msi_args(&temp_path, dir_hint, location_prop);
-                Command::new("msiexec.exe")
-                    .args(&msi_args)
+                let msi_args = build_msi_raw_args(&temp_path, dir_hint, location_prop);
+                let mut cmd = Command::new("msiexec.exe");
+                for arg in &msi_args {
+                    cmd.raw_arg(arg);
+                }
+                cmd.creation_flags(CREATE_NO_WINDOW).output()
+            }
+            InstallerKind::StandardSilent {
+                dir_arg_prefix,
+                extra_args,
+            } => {
+                let mut cmd = Command::new(&temp_path);
+                if let (Some(prefix), Some(dir)) = (dir_arg_prefix, dir_hint) {
+                    cmd.arg(format!("{}{}", prefix, dir));
+                }
+                cmd.args(extra_args)
                     .creation_flags(CREATE_NO_WINDOW)
                     .output()
             }
-            InstallerKind::StandardSilent { extra_args } => Command::new(&temp_path)
-                .args(extra_args)
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(),
         };
 
         let _ = fs::remove_file(&temp_path);
 
         match run_res {
             Ok(out) => {
+                let exit_code = out.status.code();
                 let verified = detect_app(spec, dir_hint);
-                if verified.is_installed() {
+                if is_installer_ok_code(exit_code) && verified.is_installed() {
                     bus.push(WorkerEvent::Log(crate::tr!(
                         "✔ Đã cài đặt thành công {}!",
                         "✔ {} installed successfully!",
@@ -447,9 +535,9 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                     });
                 } else {
                     let msg = crate::tr!(
-                        "Trình cài đặt kết thúc (mã {:?}) nhưng chưa phát hiện được {}",
-                        "The installer finished (code {:?}) but {} was not detected",
-                        out.status.code(),
+                        "Trình cài đặt kết thúc (mã {:?}) nhưng cài đặt {} chưa thành công",
+                        "The installer finished (code {:?}) without completing {} setup",
+                        exit_code,
                         spec.name
                     );
                     bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
@@ -473,7 +561,15 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
 
 fn probe_content_length(url: &str) -> Option<u64> {
     let out = Command::new("curl.exe")
-        .args(["-sIL", "--connect-timeout", "8", url])
+        .args([
+            "-sIL",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--connect-timeout",
+            "8",
+            url,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
@@ -530,6 +626,9 @@ fn download_file_with_progress(
                 "--fail",
                 "--silent",
                 "--show-error",
+                "--proto",
+                "=https",
+                "--tlsv1.2",
                 "--retry",
                 "3",
                 "--retry-delay",
@@ -546,6 +645,7 @@ fn download_file_with_progress(
             .spawn();
 
         if let Ok(mut child) = spawned {
+            let mut last_progress: Option<(u64, u8)> = None;
             loop {
                 match child.try_wait() {
                     Ok(Some(_status)) => break,
@@ -553,19 +653,23 @@ fn download_file_with_progress(
                         let current = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
                         if current > 0 {
                             let cur_mb = current as f64 / 1_048_576.0;
+                            let cur_tenths = (cur_mb * 10.0) as u64;
                             let pct = ((current.saturating_mul(92) / total_bytes.max(1)) as u8)
                                 .clamp(3, 92);
-                            bus.push(WorkerEvent::StatusUpdated {
-                                app_id: app_id.to_string(),
-                                status: DetectionStatus::Installing {
-                                    step: crate::tr!(
-                                        "Đang tải bộ cài: {:.1} MB / {:.1} MB",
-                                        "Downloading installer: {:.1} MB / {:.1} MB",
-                                        cur_mb, total_mb
-                                    ),
-                                    percent: Some(pct),
-                                },
-                            });
+                            if Some((cur_tenths, pct)) != last_progress {
+                                last_progress = Some((cur_tenths, pct));
+                                bus.push(WorkerEvent::StatusUpdated {
+                                    app_id: app_id.to_string(),
+                                    status: DetectionStatus::Installing {
+                                        step: crate::tr!(
+                                            "Đang tải bộ cài: {:.1} MB / {:.1} MB",
+                                            "Downloading installer: {:.1} MB / {:.1} MB",
+                                            cur_mb, total_mb
+                                        ),
+                                        percent: Some(pct),
+                                    },
+                                });
+                            }
                         }
                         std::thread::sleep(Duration::from_millis(250));
                     }
@@ -630,35 +734,84 @@ fn download_file_with_progress(
 }
 
 pub fn bootstrap_webview2() -> bool {
-    let temp = std::env::temp_dir().join("MicrosoftEdgeWebview2Setup.exe");
+    let staging_dir = TempDirGuard(TempDirGuard::create("laptop-setup-wv2-boot"));
+    let temp = staging_dir.0.join("MicrosoftEdgeWebview2Setup.exe");
     let temp_str = temp.to_string_lossy().to_string();
     let url = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
     let ok = Command::new("curl.exe")
-        .args(["-L", "--fail", "--silent", "-o", &temp_str, url])
+        .args([
+            "-L",
+            "--fail",
+            "--silent",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "-o",
+            &temp_str,
+            url,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
 
-    if !ok {
+    if !ok || !is_valid_pe_min_size(&temp, 500_000) {
         return false;
     }
 
-    let ran = Command::new(&temp)
+    Command::new(&temp)
         .args(["/silent", "/install"])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map(|s| s.success())
-        .unwrap_or(false);
-    let _ = fs::remove_file(&temp);
-    ran
+        .unwrap_or(false)
+}
+
+pub fn is_valid_installer_header(filename: &str, len: u64, head: &[u8]) -> bool {
+    if len <= 1_000_000 {
+        return false;
+    }
+    if filename.to_ascii_lowercase().ends_with(".msi") {
+        head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+    } else {
+        head.starts_with(b"MZ")
+    }
+}
+
+fn is_valid_pe_min_size(path: &Path, min_bytes: u64) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() <= min_bytes {
+        return false;
+    }
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 8];
+    let Ok(n) = f.read(&mut head) else {
+        return false;
+    };
+    head[..n].starts_with(b"MZ")
 }
 
 fn is_valid_installer_file(path: &Path) -> bool {
-    fs::metadata(path)
-        .map(|m| m.is_file() && m.len() > 1_000_000)
-        .unwrap_or(false)
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 8];
+    let Ok(n) = f.read(&mut head) else {
+        return false;
+    };
+    let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    is_valid_installer_header(filename, meta.len(), &head[..n])
 }
 
 fn clean_progress_line(line: &str) -> String {
@@ -707,15 +860,15 @@ mod tests {
     #[test]
     fn test_build_msi_args() {
         let p = PathBuf::from(r"C:\Temp\AnkiSetup-x64.msi");
-        let args = build_msi_args(&p, Some(r"C:\Resources\Applications\Anki"), "INSTALLFOLDER");
+        let args = build_msi_raw_args(&p, Some(r"C:\Resources\Applications\Anki"), "INSTALLFOLDER");
         assert_eq!(
             args,
             vec![
                 "/i",
-                r"C:\Temp\AnkiSetup-x64.msi",
+                r#""C:\Temp\AnkiSetup-x64.msi""#,
                 "/qn",
                 "/norestart",
-                r"INSTALLFOLDER=C:\Resources\Applications\Anki"
+                r#"INSTALLFOLDER="C:\Resources\Applications\Anki""#
             ]
         );
     }
@@ -732,5 +885,67 @@ mod tests {
             extract_github_asset_url(sample, "-win-x64.msi"),
             Some("https://github.com/ankitects/anki/releases/download/26.11/anki-26.11-win-x64.msi".to_string())
         );
+    }
+
+    #[test]
+    fn test_sanitize_custom_dir_rejects_unsafe_paths() {
+        assert_eq!(sanitize_custom_dir("").unwrap(), None);
+        assert_eq!(
+            sanitize_custom_dir("  \"C:\\Resources\\Applications\\Anki\\\"  ").unwrap(),
+            Some(r"C:\Resources\Applications\Anki".to_string())
+        );
+        assert!(sanitize_custom_dir(r"Apps\VSCode").is_err());
+        assert!(sanitize_custom_dir(r"C:\").is_err());
+        assert!(sanitize_custom_dir("C:").is_err());
+        assert!(sanitize_custom_dir(r"C:\Apps\Bad*Dir").is_err());
+        assert!(sanitize_custom_dir(r"C:\Apps\Bad|Dir").is_err());
+        assert!(sanitize_custom_dir("C:\\Apps\\Bad\nDir").is_err());
+    }
+
+    #[test]
+    fn test_format_msi_raw_args_quotes_spaces_properly() {
+        let p = PathBuf::from(r"C:\Users\Tien Tran\Temp\AnkiSetup-x64.msi");
+        let args = build_msi_raw_args(&p, Some(r"C:\Program Files\Anki"), "INSTALLFOLDER");
+        assert_eq!(
+            args,
+            vec![
+                "/i",
+                r#""C:\Users\Tien Tran\Temp\AnkiSetup-x64.msi""#,
+                "/qn",
+                "/norestart",
+                r#"INSTALLFOLDER="C:\Program Files\Anki""#
+            ]
+        );
+    }
+
+    #[test]
+    fn test_validate_installer_bytes_checks_magic_headers() {
+        assert!(!is_valid_installer_header("AnkiSetup-x64.msi", 2_000_000, b"<!DOCTYPE html>"));
+        assert!(!is_valid_installer_header("VSCodeSetup.exe", 2_000_000, b"<!DOCTYPE html>"));
+        assert!(!is_valid_installer_header("VSCodeSetup.exe", 500_000, b"MZ\x90\x00\x03\x00\x00\x00"));
+        assert!(is_valid_installer_header("VSCodeSetup.exe", 2_000_000, b"MZ\x90\x00\x03\x00\x00\x00"));
+        assert!(is_valid_installer_header(
+            "AnkiSetup-x64.msi",
+            2_000_000,
+            &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
+        ));
+        assert!(!is_valid_installer_header("AnkiSetup-x64.msi", 2_000_000, b"MZ\x90\x00\x03\x00\x00\x00"));
+    }
+
+    #[test]
+    fn test_installer_and_winget_exit_code_classification() {
+        assert!(is_installer_ok_code(Some(0)));
+        assert!(is_installer_ok_code(Some(3010)));
+        assert!(is_installer_ok_code(Some(1641)));
+        assert!(!is_installer_ok_code(Some(1)));
+        assert!(!is_installer_ok_code(Some(1603)));
+        assert!(!is_installer_ok_code(Some(5)));
+        assert!(!is_installer_ok_code(None));
+
+        assert!(is_winget_ok_code(Some(0)));
+        assert!(is_winget_ok_code(Some(0x8A15_002Bu32 as i32)));
+        assert!(is_winget_ok_code(Some(0x8A15_0061u32 as i32)));
+        assert!(!is_winget_ok_code(Some(1)));
+        assert!(!is_winget_ok_code(None));
     }
 }

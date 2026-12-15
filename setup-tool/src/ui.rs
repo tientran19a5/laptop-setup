@@ -18,6 +18,7 @@ use tao::{
     dpi::{LogicalSize, PhysicalPosition},
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
+    platform::windows::WindowExtWindows,
     window::{Theme, WindowBuilder},
 };
 use wry::{WebContext, WebViewBuilder};
@@ -100,6 +101,7 @@ struct DashboardPayload<'a> {
     winget_version: Option<&'a str>,
     apps: Vec<AppCardPayload<'a>>,
     logs: Vec<&'a str>,
+    log_seq: u64,
 }
 
 struct AppItemState {
@@ -119,11 +121,12 @@ struct AppController {
     winget_checked: bool,
     winget_version: Option<String>,
     logs: VecDeque<String>,
+    log_seq: u64,
     bus: EventBus,
 }
 
 impl AppController {
-    fn new(specs: &'static [AppSpec], bus: EventBus) -> Self {
+    fn new(specs: &'static [AppSpec], bus: EventBus, lang: &str, theme: &str) -> Self {
         let mut logs = VecDeque::new();
         logs.push_back(crate::tr!(
             "▶ Khởi động Laptop Setup (danh mục {} phần mềm)...",
@@ -140,8 +143,8 @@ impl AppController {
             .collect();
 
         Self {
-            lang: "vi".to_string(),
-            theme: "dark".to_string(),
+            lang: lang.to_string(),
+            theme: theme.to_string(),
             items,
             install_queue: VecDeque::new(),
             active_install: None,
@@ -150,12 +153,14 @@ impl AppController {
             winget_checked: false,
             winget_version: None,
             logs,
+            log_seq: 1,
             bus,
         }
     }
 
     fn push_log(&mut self, msg: String) {
         self.logs.push_back(msg);
+        self.log_seq += 1;
         while self.logs.len() > 160 {
             self.logs.pop_front();
         }
@@ -345,6 +350,7 @@ impl AppController {
             winget_version: self.winget_version.as_deref(),
             apps: app_cards,
             logs: self.logs.iter().map(|s| s.as_str()).collect(),
+            log_seq: self.log_seq,
         };
 
         serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
@@ -417,7 +423,7 @@ pub fn run_gui() {
 
     // Created hidden so it can be centered and revealed only once the splash has painted (no flash/jump).
     let window = match WindowBuilder::new()
-        .with_title(&window_title())
+        .with_title(window_title())
         .with_inner_size(LogicalSize::new(960.0, 680.0))
         .with_min_inner_size(LogicalSize::new(780.0, 520.0))
         .with_theme(saved_theme.map(theme_enum))
@@ -443,9 +449,7 @@ pub fn run_gui() {
     let bus = EventBus::with_waker(move || {
         let _ = wake_proxy.send_event(UserEvent::WorkerWake);
     });
-    let mut controller = AppController::new(APPS, bus);
-    controller.lang = lang.to_string();
-    controller.theme = theme.to_string();
+    let mut controller = AppController::new(APPS, bus, lang, theme);
 
     // Store WebView2 cache inside %TEMP% so Downloads / release folder stays 100% clean.
     // Fallback to a per-process temp dir if the shared cache dir is locked by another integrity level (e.g. Admin vs User).
@@ -562,7 +566,7 @@ pub fn run_gui() {
                                 .map(|i| (i.spec.name, i.spec.folder_leaf_name));
                             if let Some((app_name, leaf_name)) = target_meta {
                                 let prompt = crate::tr!("Chọn thư mục cài đặt {}", "Choose the install folder for {}", app_name);
-                                if let Some(picked) = browse_for_folder(&prompt) {
+                                if let Some(picked) = browse_for_folder(window.hwnd() as crate::win32::HWND, &prompt) {
                                     let normalized =
                                         normalize_selected_install_dir(&picked, leaf_name);
                                     if let Some(item) = controller
@@ -596,6 +600,7 @@ pub fn run_gui() {
                         }
                         IpcCommand::BrowseRootDir => {
                             if let Some(picked) = browse_for_folder(
+                                window.hwnd() as crate::win32::HWND,
                                 &crate::tr!(
                                 "Chọn thư mục gốc chung cho tất cả ứng dụng (ví dụ C:\\Installers)",
                                 "Choose a common base folder for all apps (for example C:\\Installers)"
@@ -711,7 +716,7 @@ mod tests {
     #[test]
     fn test_multi_app_dashboard_and_batch_queue() {
         let bus = EventBus::new();
-        let mut ctrl = AppController::new(APPS, bus);
+        let mut ctrl = AppController::new(APPS, bus, "en", "dark");
         let json = ctrl.to_json();
         assert!(json.contains("\"app_id\":\"vscode\""));
         assert!(json.contains("\"app_id\":\"anki\""));
@@ -726,5 +731,19 @@ mod tests {
         let html = build_html("en", "dark");
         assert!(html.contains("search-input"));
         assert!(html.contains("install_batch"));
+    }
+
+    #[test]
+    fn test_log_seq_increments_past_ring_buffer_cap() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus, "en", "dark");
+        let start_seq = ctrl.log_seq;
+        for i in 0..170 {
+            ctrl.push_log(format!("line {}", i));
+        }
+        assert_eq!(ctrl.logs.len(), 160);
+        assert_eq!(ctrl.log_seq, start_seq + 170);
+        let json = ctrl.to_json();
+        assert!(json.contains(&format!("\"log_seq\":{}", ctrl.log_seq)));
     }
 }

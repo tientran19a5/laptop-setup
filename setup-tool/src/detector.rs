@@ -1,6 +1,7 @@
 use crate::catalog::AppSpec;
 use crate::win32::{
-    expand_env_vars, read_exe_file_version, reg_read_string, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+    enumerate_uninstall_entries, expand_env_vars, read_exe_file_version, reg_read_string,
+    UninstallEntry, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
 };
 use std::collections::HashSet;
 use std::fs;
@@ -43,36 +44,14 @@ impl DetectionStatus {
     }
 }
 
-/// Extracts a JSON string field like `"version": "1.96.2"` without external dependencies.
+/// Extracts a top-level JSON string field like `"version": "1.96.2"` using `serde_json`.
 pub fn extract_json_string_field(json: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\"", key);
-    let mut search_from = 0;
-
-    while let Some(rel_idx) = json[search_from..].find(&needle) {
-        let key_end = search_from + rel_idx + needle.len();
-        let rest = json[key_end..].trim_start();
-        if let Some(after_colon) = rest.strip_prefix(':') {
-            let val_part = after_colon.trim_start();
-            if let Some(inside) = val_part.strip_prefix('"') {
-                let mut out = String::new();
-                let mut escaped = false;
-                for ch in inside.chars() {
-                    if escaped {
-                        out.push(ch);
-                        escaped = false;
-                    } else if ch == '\\' {
-                        escaped = true;
-                    } else if ch == '"' {
-                        return Some(out);
-                    } else {
-                        out.push(ch);
-                    }
-                }
-            }
-        }
-        search_from = key_end;
-    }
-    None
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()?
+        .as_object()?
+        .get(key)?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// Normalizes a folder picked from the Browse dialog so selecting `C:\Resources\Applications`
@@ -96,6 +75,35 @@ pub fn normalize_selected_install_dir(selected: &str, leaf_name: &str) -> String
     }
 }
 
+pub fn read_dist_info_version(dir: &Path, subdirs: &[&str], pkg: &str) -> Option<String> {
+    let prefix = format!("{}-", pkg.to_ascii_lowercase());
+    const SUFFIX: &str = ".dist-info";
+
+    for &sub in subdirs {
+        let Ok(entries) = fs::read_dir(dir.join(sub)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            let lower = name_str.to_ascii_lowercase();
+            if lower.starts_with(&prefix) && lower.ends_with(SUFFIX) {
+                let ver_start = prefix.len();
+                let ver_end = name_str.len() - SUFFIX.len();
+                if ver_end > ver_start {
+                    let ver = name_str[ver_start..ver_end].trim();
+                    if ver.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                        return Some(ver.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn read_version_from_dir(dir: &Path, spec: &AppSpec) -> Option<String> {
     if let Some(rel) = spec.package_json_rel_path {
         let pkg_path = dir.join(rel);
@@ -105,6 +113,11 @@ fn read_version_from_dir(dir: &Path, spec: &AppSpec) -> Option<String> {
                     return Some(ver.trim().to_string());
                 }
             }
+        }
+    }
+    if let Some((subdirs, pkg)) = spec.dist_info_pkg {
+        if let Some(ver) = read_dist_info_version(dir, subdirs, pkg) {
+            return Some(ver);
         }
     }
     None
@@ -230,8 +243,36 @@ fn collect_fresh_path_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionStatus {
-    // Layer 1: Registry Uninstall Keys (HKCU & HKLM)
+pub fn matches_uninstall_prefix(display_name: &str, prefixes: &[&str]) -> bool {
+    let trimmed = display_name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    prefixes.iter().any(|&prefix| {
+        let p = prefix.to_ascii_lowercase();
+        if !lower.starts_with(&p) {
+            return false;
+        }
+        matches!(
+            lower.as_bytes().get(p.len()),
+            None | Some(&b' ') | Some(&b'-') | Some(&b'(')
+        )
+    })
+}
+
+pub struct ScanContext {
+    path_dirs: Vec<PathBuf>,
+    uninstall_entries: Vec<UninstallEntry>,
+}
+
+impl ScanContext {
+    pub fn capture() -> Self {
+        Self {
+            path_dirs: collect_fresh_path_dirs(),
+            uninstall_entries: enumerate_uninstall_entries(),
+        }
+    }
+}
+
+fn detect_layer1a_exact_keys(spec: &AppSpec) -> Option<DetectionStatus> {
     for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         for subkey in spec.uninstall_reg_subkeys {
             let candidate_dir = reg_read_string(root, subkey, "InstallLocation")
@@ -248,18 +289,58 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
                     } else {
                         ver
                     };
-                    return DetectionStatus::Installed {
+                    return Some(DetectionStatus::Installed {
                         version: final_ver,
                         install_dir,
                         exe_path,
                         method: "registry".into(),
-                    };
+                    });
                 }
             }
         }
     }
+    None
+}
 
-    // Layer 2: Custom Hint & Known Standard Directories
+fn detect_layer1b_entries(spec: &AppSpec, entries: &[UninstallEntry]) -> Option<DetectionStatus> {
+    if spec.uninstall_name_prefixes.is_empty() {
+        return None;
+    }
+    for entry in entries {
+        if !matches_uninstall_prefix(&entry.display_name, spec.uninstall_name_prefixes) {
+            continue;
+        }
+        let candidate_dir = entry
+            .install_location
+            .as_deref()
+            .map(|s| PathBuf::from(s.trim().trim_matches('"')))
+            .or_else(|| {
+                entry
+                    .display_icon
+                    .as_deref()
+                    .and_then(parse_display_icon_dir)
+            });
+
+        if let Some(dir) = candidate_dir {
+            if let Some((ver, install_dir, exe_path)) = verify_install_dir(&dir, spec) {
+                let final_ver = if ver == "unknown" {
+                    entry.display_version.clone().unwrap_or(ver)
+                } else {
+                    ver
+                };
+                return Some(DetectionStatus::Installed {
+                    version: final_ver,
+                    install_dir,
+                    exe_path,
+                    method: "registry".into(),
+                });
+            }
+        }
+    }
+    None
+}
+
+fn detect_layer2_dirs(spec: &AppSpec, custom_dir_hint: Option<&str>) -> Option<DetectionStatus> {
     let mut dir_candidates: Vec<PathBuf> = Vec::new();
     if let Some(hint) = custom_dir_hint {
         let trimmed = hint.trim().trim_matches('"');
@@ -281,17 +362,19 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
             continue;
         }
         if let Some((ver, install_dir, exe_path)) = verify_install_dir(&dir, spec) {
-            return DetectionStatus::Installed {
+            return Some(DetectionStatus::Installed {
                 version: ver,
                 install_dir,
                 exe_path,
                 method: "directory".into(),
-            };
+            });
         }
     }
+    None
+}
 
-    // Layer 3: Fresh PATH Scan (Registry HKCU/HKLM + Process PATH)
-    for p in collect_fresh_path_dirs() {
+fn detect_layer3_path(spec: &AppSpec, path_dirs: &[PathBuf]) -> Option<DetectionStatus> {
+    for p in path_dirs {
         let root_candidate = if p
             .file_name()
             .and_then(|n| n.to_str())
@@ -315,12 +398,12 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
 
         if has_cli || has_exe_in_path || is_matching_folder {
             if let Some((ver, install_dir, exe_path)) = verify_install_dir(&root_candidate, spec) {
-                return DetectionStatus::Installed {
+                return Some(DetectionStatus::Installed {
                     version: ver,
                     install_dir,
                     exe_path,
                     method: "path".into(),
-                };
+                });
             }
             if has_cli {
                 let shim = if p.join(spec.cli_cmd).is_file() {
@@ -329,18 +412,43 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
                     p.join(spec.exe_rel_path)
                 };
                 if let Some(ver) = run_cli_version(&shim) {
-                    return DetectionStatus::Installed {
+                    return Some(DetectionStatus::Installed {
                         version: ver,
                         install_dir: root_candidate.to_string_lossy().to_string(),
                         exe_path: shim.to_string_lossy().to_string(),
                         method: "path".into(),
-                    };
+                    });
                 }
             }
         }
     }
+    None
+}
 
-    DetectionStatus::NotInstalled
+pub fn detect_app_with_ctx(
+    spec: &AppSpec,
+    custom_dir_hint: Option<&str>,
+    ctx: &ScanContext,
+) -> DetectionStatus {
+    detect_layer1a_exact_keys(spec)
+        .or_else(|| detect_layer1b_entries(spec, &ctx.uninstall_entries))
+        .or_else(|| detect_layer2_dirs(spec, custom_dir_hint))
+        .or_else(|| detect_layer3_path(spec, &ctx.path_dirs))
+        .unwrap_or(DetectionStatus::NotInstalled)
+}
+
+pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionStatus {
+    detect_layer1a_exact_keys(spec)
+        .or_else(|| detect_layer2_dirs(spec, custom_dir_hint))
+        .or_else(|| {
+            let entries = enumerate_uninstall_entries();
+            detect_layer1b_entries(spec, &entries)
+        })
+        .or_else(|| {
+            let path_dirs = collect_fresh_path_dirs();
+            detect_layer3_path(spec, &path_dirs)
+        })
+        .unwrap_or(DetectionStatus::NotInstalled)
 }
 
 pub fn check_winget_version() -> Option<String> {
@@ -404,5 +512,39 @@ mod tests {
             normalize_selected_install_dir("   ", "Microsoft VS Code"),
             ""
         );
+    }
+
+    #[test]
+    fn test_extract_json_string_field_ignores_nested_shadowing() {
+        let sample = r#"{
+            "dependencies": { "version": "0.0.1" },
+            "version": "1.96.2"
+        }"#;
+        assert_eq!(
+            extract_json_string_field(sample, "version"),
+            Some("1.96.2".to_string())
+        );
+    }
+
+    #[test]
+    fn test_read_dist_info_version_matches_exact_package() {
+        let tmp = std::env::temp_dir().join(format!("laptop-setup-distinfo-{}", std::process::id()));
+        let app_dir = tmp.join("app");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(app_dir.join("anki_audio-0.2.4.dist-info")).unwrap();
+        fs::create_dir_all(app_dir.join("anki-26.11.dist-info")).unwrap();
+
+        let ver = read_dist_info_version(&tmp, &["app", "app_packages"], "anki");
+        let _ = fs::remove_dir_all(&tmp);
+        assert_eq!(ver, Some("26.11".to_string()));
+    }
+
+    #[test]
+    fn test_matches_uninstall_display_name_word_boundary() {
+        assert!(matches_uninstall_prefix("Anki", &["Anki"]));
+        assert!(matches_uninstall_prefix("Anki 26.11", &["Anki"]));
+        assert!(matches_uninstall_prefix("Anki (x64)", &["Anki"]));
+        assert!(!matches_uninstall_prefix("AnkiDroid", &["Anki"]));
+        assert!(!matches_uninstall_prefix("AnkiConnect", &["Anki"]));
     }
 }
