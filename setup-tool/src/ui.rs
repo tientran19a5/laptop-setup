@@ -1,4 +1,4 @@
-use crate::catalog::{AppSpec, APPS};
+use crate::catalog::{AppSpec, APPS, DEFAULT_BASE_DIR};
 use crate::detector::{normalize_selected_install_dir, DetectionStatus};
 use crate::installer::{
     bootstrap_webview2, install_app_async, scan_all_async, EventBus, WorkerEvent,
@@ -118,8 +118,6 @@ struct DashboardPayload<'a> {
     logs: Vec<&'a str>,
     log_seq: u64,
 }
-
-const DEFAULT_BASE_DIR: &str = r"C:\Resources\Applications";
 
 struct AppItemState {
     spec: &'static AppSpec,
@@ -761,6 +759,8 @@ mod tests {
     fn test_multi_app_dashboard_and_batch_queue() {
         let bus = EventBus::new();
         let mut ctrl = AppController::new(APPS, bus, "en", "dark", None);
+        assert_eq!(ctrl.base_dir, r"C:\Installers");
+        assert_eq!(ctrl.items[0].custom_dir, r"C:\Installers\Microsoft VS Code");
         let json = ctrl.to_json();
         assert!(json.contains("\"app_id\":\"vscode\""));
         assert!(json.contains("\"app_id\":\"anki\""));

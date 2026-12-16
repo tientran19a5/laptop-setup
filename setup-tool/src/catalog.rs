@@ -1,3 +1,5 @@
+pub const DEFAULT_BASE_DIR: &str = r"C:\Installers";
+
 #[derive(Debug, Clone, Copy)]
 pub enum InstallerKind {
     InnoSetup { merge_tasks: &'static str },
@@ -48,7 +50,7 @@ pub const APPS: &[AppSpec] = &[
         description: "Tự động đăng ký biến môi trường PATH, liên kết tệp mã nguồn và thêm mục Open with Code vào menu chuột phải.",
         description_en: "Registers the PATH variable, file associations, and the Open with Code context-menu entries automatically.",
         winget_id: "Microsoft.VisualStudioCode",
-        default_custom_dir: r"C:\Resources\Applications\Microsoft VS Code",
+        default_custom_dir: r"C:\Installers\Microsoft VS Code",
         folder_leaf_name: "Microsoft VS Code",
         uninstall_reg_subkeys: &[
             // User x64
@@ -95,7 +97,7 @@ pub const APPS: &[AppSpec] = &[
         description: "Phần mềm học từ vựng và ghi nhớ ngắt quãng (Spaced Repetition). Hỗ trợ gói thẻ .apkg, âm thanh, hình ảnh và đồng bộ AnkiWeb.",
         description_en: "Spaced-repetition flashcard app for vocabulary and memorization. Supports .apkg decks, audio, images, and AnkiWeb sync.",
         winget_id: "Anki.Anki",
-        default_custom_dir: r"C:\Resources\Applications\Anki",
+        default_custom_dir: r"C:\Installers\Anki",
         folder_leaf_name: "Anki",
         uninstall_reg_subkeys: &[
             // Legacy NSIS & standard Anki keys
