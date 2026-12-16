@@ -1,6 +1,6 @@
 [package]
 name = "laptop-setup"
-version = "0.4.8"
+version = "0.4.9"
 edition = "2021"
 description = "Công cụ kiểm tra và cài đặt nhanh phần mềm sau khi cài lại Windows"
 

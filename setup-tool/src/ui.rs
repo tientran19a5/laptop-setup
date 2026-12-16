@@ -53,6 +53,7 @@ fn logo_symbol() -> String {
 enum UserEvent {
     WorkerWake,
     IpcMessage(String),
+    Tray(crate::tray::TrayAction),
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,9 +140,14 @@ enum IpcCommand {
         app_id: String,
     },
     SelfUpdate,
+    InstallSelf,
     SetPrefs {
         lang: Option<String>,
         theme: Option<String>,
+        #[serde(default)]
+        minimize_to_tray: Option<bool>,
+        #[serde(default)]
+        auto_start: Option<bool>,
     },
     CopyLogs,
 }
@@ -204,6 +210,10 @@ struct DashboardPayload<'a> {
     terminal_error: Option<&'a str>,
     terminal_saved_seq: u64,
     pinned_apps: Vec<&'a str>,
+    minimize_to_tray: bool,
+    auto_start: bool,
+    self_installed: bool,
+    self_install_dir: &'a str,
     apps: Vec<AppCardPayload<'a>>,
     logs: Vec<&'a str>,
     log_seq: u64,
@@ -243,6 +253,10 @@ struct AppController {
     terminal_error: Option<String>,
     terminal_saved_seq: u64,
     pinned_apps: Vec<String>,
+    minimize_to_tray: bool,
+    auto_start: bool,
+    self_installed: bool,
+    self_install_dir: String,
     logs: VecDeque<String>,
     log_seq: u64,
     bus: EventBus,
@@ -308,6 +322,12 @@ impl AppController {
             terminal_error: None,
             terminal_saved_seq: 0,
             pinned_apps: Vec::new(),
+            minimize_to_tray: true,
+            auto_start: false,
+            self_installed: crate::self_install::is_installed(),
+            self_install_dir: crate::self_install::install_dir()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default(),
             logs,
             log_seq: 1,
             bus,
@@ -853,6 +873,10 @@ impl AppController {
             terminal_error: self.terminal_error.as_deref(),
             terminal_saved_seq: self.terminal_saved_seq,
             pinned_apps: self.pinned_apps.iter().map(|s| s.as_str()).collect(),
+            minimize_to_tray: self.minimize_to_tray,
+            auto_start: self.auto_start,
+            self_installed: self.self_installed,
+            self_install_dir: &self.self_install_dir,
             apps: app_cards,
             logs: self.logs.iter().map(|s| s.as_str()).collect(),
             log_seq: self.log_seq,
@@ -906,7 +930,74 @@ fn build_html(lang: &str, theme: &str) -> String {
         .replace("__THEME__", theme)
 }
 
-pub fn run_gui() {
+fn launch_app_by_id(controller: &mut AppController, app_id: &str) {
+    let target = controller
+        .items
+        .iter()
+        .find(|i| i.spec.id == app_id)
+        .and_then(|item| match &item.status {
+            DetectionStatus::Installed {
+                exe_path,
+                install_dir,
+                ..
+            } => Some((item.spec.name, exe_path.clone(), install_dir.clone())),
+            _ => None,
+        });
+    if let Some((app_name, exe_path, install_dir)) = target {
+        let launched = match app_id {
+            "terminal" => launch_executable("wt.exe", None) || launch_executable(&exe_path, None),
+            "powershell" => {
+                launch_executable("pwsh.exe", None) || launch_executable(&exe_path, None)
+            }
+            "git" => {
+                let bash = PathBuf::from(&install_dir).join("git-bash.exe");
+                if bash.is_file() {
+                    launch_executable(&bash.to_string_lossy(), Some(&install_dir))
+                } else {
+                    open_folder_in_explorer(&install_dir);
+                    true
+                }
+            }
+            "starship" => launch_executable("wt.exe", None) || launch_executable("pwsh.exe", None),
+            _ => launch_executable(&exe_path, Some(&install_dir)),
+        };
+        if launched {
+            controller.push_log(crate::tr!(
+                "▶ Đang mở {}...",
+                "▶ Launching {}...",
+                app_name
+            ));
+        } else {
+            controller.push_log(crate::tr!(
+                "✖ Không thể khởi chạy {}.",
+                "✖ Could not launch {}.",
+                app_name
+            ));
+        }
+    }
+}
+
+fn build_tray_state(controller: &AppController) -> crate::tray::TrayMenuState {
+    let pinned = controller
+        .pinned_apps
+        .iter()
+        .filter_map(|pid| {
+            controller.items.iter().find(|i| i.spec.id == pid).map(|i| {
+                (
+                    i.spec.id.to_string(),
+                    i.spec.name.to_string(),
+                    i.status.is_installed(),
+                )
+            })
+        })
+        .collect();
+    crate::tray::TrayMenuState {
+        english: controller.lang == "en",
+        pinned,
+    }
+}
+
+pub fn run_gui(start_in_tray: bool) {
     let mut prefs = crate::i18n::load_prefs();
     let lang = crate::i18n::resolve_lang(&prefs);
     crate::i18n::set_english(lang == "en");
@@ -949,7 +1040,7 @@ pub fn run_gui() {
         }
     });
     let init_html = build_html(lang, theme);
-    let mut shown = false;
+    let mut shown = start_in_tray;
     let show_deadline = Instant::now() + Duration::from_millis(1500);
 
     let wake_proxy = proxy.clone();
@@ -967,6 +1058,13 @@ pub fn run_gui() {
         prefs.terminal_line_height.as_deref(),
     );
     controller.set_initial_pinned(&prefs.pinned_apps);
+    controller.minimize_to_tray = crate::i18n::resolve_minimize_to_tray(&prefs);
+    controller.auto_start = crate::tray::is_auto_start_enabled();
+
+    let tray_proxy = proxy.clone();
+    let tray_handle = crate::tray::TrayHandle::start(build_tray_state(&controller), move |action| {
+        let _ = tray_proxy.send_event(UserEvent::Tray(action));
+    });
 
     // Store WebView2 cache inside %TEMP% so Downloads / release folder stays 100% clean.
     // Fallback to a per-process temp dir if the shared cache dir is locked by another integrity level (e.g. Admin vs User).
@@ -1033,19 +1131,55 @@ pub fn run_gui() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if let Some(ref dir) = temp_cleanup_dir {
-                    let _ = std::fs::remove_dir_all(dir);
+                if controller.minimize_to_tray && tray_handle.is_some() {
+                    window.set_visible(false);
+                } else {
+                    if let Some(ref th) = tray_handle {
+                        th.destroy();
+                    }
+                    if let Some(ref dir) = temp_cleanup_dir {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
+                    *control_flow = ControlFlow::Exit;
                 }
-                *control_flow = ControlFlow::Exit;
             }
+            Event::UserEvent(UserEvent::Tray(action)) => match action {
+                crate::tray::TrayAction::ShowWindow => {
+                    shown = true;
+                    window.set_minimized(false);
+                    window.set_visible(true);
+                    window.set_focus();
+                    crate::tray::bring_window_to_front(window.hwnd() as crate::win32::HWND);
+                }
+                crate::tray::TrayAction::LaunchApp(app_id) => {
+                    launch_app_by_id(&mut controller, &app_id);
+                    let json = controller.to_json();
+                    let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
+                }
+                crate::tray::TrayAction::Exit => {
+                    if let Some(ref th) = tray_handle {
+                        th.destroy();
+                    }
+                    if let Some(ref dir) = temp_cleanup_dir {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
+                    *control_flow = ControlFlow::Exit;
+                }
+            },
             Event::UserEvent(UserEvent::WorkerWake) => {
                 if controller.drain_worker_events() {
                     if controller.should_exit {
+                        if let Some(ref th) = tray_handle {
+                            th.destroy();
+                        }
                         if let Some(ref dir) = temp_cleanup_dir {
                             let _ = std::fs::remove_dir_all(dir);
                         }
                         *control_flow = ControlFlow::Exit;
                         return;
+                    }
+                    if let Some(ref th) = tray_handle {
+                        th.update_state(build_tray_state(&controller));
                     }
                     if prefs.git_user_name.as_deref().unwrap_or("") != controller.git_draft_name
                         || prefs.git_user_email.as_deref().unwrap_or("")
@@ -1529,82 +1663,36 @@ pub fn run_gui() {
                             }
                         }
                         IpcCommand::LaunchApp { app_id } => {
-                            let target = controller
-                                .items
-                                .iter()
-                                .find(|i| i.spec.id == app_id)
-                                .and_then(|item| match &item.status {
-                                    DetectionStatus::Installed {
-                                        exe_path,
-                                        install_dir,
-                                        ..
-                                    } => Some((
-                                        item.spec.name,
-                                        exe_path.clone(),
-                                        install_dir.clone(),
-                                    )),
-                                    _ => None,
-                                });
-                            if let Some((app_name, exe_path, install_dir)) = target {
-                                let launched = match app_id.as_str() {
-                                    "terminal" => {
-                                        launch_executable("wt.exe", None)
-                                            || launch_executable(&exe_path, None)
-                                    }
-                                    "powershell" => {
-                                        launch_executable("pwsh.exe", None)
-                                            || launch_executable(&exe_path, None)
-                                    }
-                                    "git" => {
-                                        let bash = PathBuf::from(&install_dir).join("git-bash.exe");
-                                        if bash.is_file() {
-                                            launch_executable(
-                                                &bash.to_string_lossy(),
-                                                Some(&install_dir),
-                                            )
-                                        } else {
-                                            open_folder_in_explorer(&install_dir);
-                                            true
-                                        }
-                                    }
-                                    "starship" => {
-                                        launch_executable("wt.exe", None)
-                                            || launch_executable("pwsh.exe", None)
-                                    }
-                                    _ => launch_executable(&exe_path, Some(&install_dir)),
-                                };
-                                if launched {
-                                    controller.push_log(crate::tr!(
-                                        "▶ Đang mở {}...",
-                                        "▶ Launching {}...",
-                                        app_name
-                                    ));
-                                } else {
-                                    controller.push_log(crate::tr!(
-                                        "✖ Không thể khởi chạy {}.",
-                                        "✖ Could not launch {}.",
-                                        app_name
-                                    ));
-                                }
-                                let json = controller.to_json();
-                                let _ = webview
-                                    .evaluate_script(&format!("window.__applyState({});", json));
-                            }
+                            launch_app_by_id(&mut controller, &app_id);
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
                         IpcCommand::TogglePin { app_id } => {
                             controller.toggle_pin(&app_id);
                             prefs.pinned_apps = controller.pinned_apps.clone();
                             crate::i18n::save_prefs(&prefs);
+                            if let Some(ref th) = tray_handle {
+                                th.update_state(build_tray_state(&controller));
+                            }
                             let json = controller.to_json();
                             let _ =
                                 webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
-                        IpcCommand::SetPrefs { lang, theme } => {
+                        IpcCommand::SetPrefs {
+                            lang,
+                            theme,
+                            minimize_to_tray,
+                            auto_start,
+                        } => {
                             if let Some(l) = lang.as_deref().and_then(crate::i18n::normalize_lang) {
                                 crate::i18n::set_english(l == "en");
                                 controller.lang = l.to_string();
                                 prefs.lang = Some(l.to_string());
                                 window.set_title(&window_title());
+                                if let Some(ref th) = tray_handle {
+                                    th.update_state(build_tray_state(&controller));
+                                }
                             }
                             if let Some(t) = theme.as_deref().and_then(crate::i18n::normalize_theme)
                             {
@@ -1613,6 +1701,14 @@ pub fn run_gui() {
                                 window.set_theme(Some(theme_enum(t)));
                                 let _ = webview.set_background_color(theme_background(t));
                             }
+                            if let Some(m) = minimize_to_tray {
+                                controller.minimize_to_tray = m;
+                                prefs.minimize_to_tray = Some(m);
+                            }
+                            if let Some(a) = auto_start {
+                                crate::tray::set_auto_start_enabled(a);
+                                controller.auto_start = crate::tray::is_auto_start_enabled();
+                            }
                             crate::i18n::save_prefs(&prefs);
                             let json = controller.to_json();
                             let _ =
@@ -1620,6 +1716,25 @@ pub fn run_gui() {
                         }
                         IpcCommand::SelfUpdate => {
                             controller.trigger_self_update();
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
+                        }
+                        IpcCommand::InstallSelf => {
+                            match crate::self_install::install_to_pc() {
+                                Ok(exe) => {
+                                    controller.self_installed = true;
+                                    controller.auto_start = crate::tray::is_auto_start_enabled();
+                                    controller.push_log(crate::tr!(
+                                        "✔ Đã cài đặt Laptop Setup lên máy (Desktop & Start Menu): {}",
+                                        "✔ Installed Laptop Setup to PC (Desktop & Start Menu): {}",
+                                        exe.display()
+                                    ));
+                                }
+                                Err(err) => {
+                                    controller.push_log(format!("✖ [Laptop Setup] {}", err));
+                                }
+                            }
                             let json = controller.to_json();
                             let _ =
                                 webview.evaluate_script(&format!("window.__applyState({});", json));

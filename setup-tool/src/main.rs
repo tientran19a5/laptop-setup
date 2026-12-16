@@ -4,7 +4,9 @@ mod catalog;
 mod detector;
 mod i18n;
 mod installer;
+mod self_install;
 mod terminal_setup;
+mod tray;
 mod ui;
 mod updater;
 mod win32;
@@ -73,5 +75,21 @@ fn main() {
         return;
     }
 
-    ui::run_gui();
+    if std::env::args().any(|a| a == "--uninstall") {
+        let prefs = i18n::load_prefs();
+        i18n::set_english(i18n::resolve_lang(&prefs) == "en");
+        self_install::run_uninstall_interactive();
+        return;
+    }
+
+    let start_in_tray = std::env::args().any(|a| a == "--tray");
+    let is_restarted = std::env::args().any(|a| a == "--restarted");
+    let _single_instance = match tray::acquire_single_instance(is_restarted) {
+        Some(guard) => guard,
+        None => return,
+    };
+
+    self_install::refresh_installed_version_if_applicable();
+
+    ui::run_gui(start_in_tray);
 }

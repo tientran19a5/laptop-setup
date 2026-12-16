@@ -601,7 +601,7 @@ pub fn perform_self_update_async(bus: EventBus) {
             "✔ Update complete! Restarting into the new version..."
         )));
 
-        let _ = Command::new(&cur_exe).spawn();
+        let _ = Command::new(&cur_exe).arg("--restarted").spawn();
         std::thread::sleep(Duration::from_millis(150));
         bus.push(WorkerEvent::SelfUpdateRelaunching);
     });

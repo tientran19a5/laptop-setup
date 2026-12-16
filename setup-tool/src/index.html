@@ -24,11 +24,19 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.8</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.9</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
       <div class="topbar-actions">
+        <button id="btn-install-self" class="btn btn-outline" type="button" style="display:none">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span data-i18n="installSelfBtn"></span>
+        </button>
         <button id="btn-self-update" class="btn btn-cobalt update-pill" type="button" style="display:none"></button>
         <div class="seg" role="group" aria-label="Language">
           <button class="seg-btn" id="lang-en" data-lang="en" type="button">EN</button>
@@ -65,6 +73,14 @@
         </div>
         <div class="setting-row">
           <div class="setting-text">
+            <div class="setting-name" data-i18n="setSelfInstall"></div>
+            <div class="setting-desc" id="settings-self-desc"></div>
+            <div class="setting-path" id="settings-self-path" style="display:none"></div>
+          </div>
+          <button id="btn-settings-install-self" class="btn btn-sm btn-cobalt" type="button"></button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
             <div class="setting-name" data-i18n="setBaseDir"></div>
             <div class="setting-desc" data-i18n="rootDirTitle"></div>
             <div class="setting-path" id="settings-base-dir"></div>
@@ -75,6 +91,26 @@
             </svg>
             <span data-i18n="rootDir"></span>
           </button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
+            <div class="setting-name" data-i18n="setMinimizeTray"></div>
+            <div class="setting-desc" data-i18n="setMinimizeTrayDesc"></div>
+          </div>
+          <label class="switch">
+            <input id="chk-min-tray" type="checkbox" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
+            <div class="setting-name" data-i18n="setAutoStart"></div>
+            <div class="setting-desc" data-i18n="setAutoStartDesc"></div>
+          </div>
+          <label class="switch">
+            <input id="chk-auto-start" type="checkbox" />
+            <span class="switch-slider"></span>
+          </label>
         </div>
         <div class="setting-row">
           <div class="setting-text">
@@ -190,12 +226,22 @@
       rescan: 'Quét lại', settings: 'Cài đặt', close: 'Đóng',
       setWinget: 'Winget', setWingetDesc: 'Trình cài gói của Windows, được ưu tiên dùng khi cài phần mềm', setVersion: 'Phiên bản ứng dụng',
       setBaseDir: 'Thư mục cài đặt gốc',
+      setMinimizeTray: 'Thu nhỏ xuống khay hệ thống',
+      setMinimizeTrayDesc: 'Khi bấm nút đóng (X), giữ ứng dụng chạy ngầm dưới thanh tác vụ để mở nhanh',
+      setAutoStart: 'Khởi động cùng Windows',
+      setAutoStartDesc: 'Tự động mở ngầm dưới khay hệ thống khi bật máy tính',
+      installSelfBtn: 'Cài lên máy',
+      setSelfInstall: 'Ứng dụng Desktop & Start Menu',
+      setSelfInstallDesc: 'Cài Laptop Setup vào máy kèm icon trên Desktop & Start Menu để mở như phần mềm bình thường',
+      setSelfInstallDoneDesc: 'Đã cài lên máy (có shortcut trên Desktop, Start Menu và Windows Apps)',
+      installSelfAction: 'Cài lên máy',
+      reinstallSelfAction: 'Tạo lại shortcut',
       searchPh: 'Tìm ứng dụng, ID hoặc nhóm...',
       tabAll: 'Tất cả ({n})', tabMissing: 'Chưa cài ({n})', tabInstalled: 'Đã cài ({n})',
       rootDir: 'Đổi thư mục...',
       rootDirTitle: 'Đặt chung thư mục cha cho toàn bộ ứng dụng (ví dụ C:\\Installers)',
       batch: 'Cài đã chọn ({n})',
-      thApp: 'Ứng dụng', thInfo: 'Phiên bản & Đường dẫn', thStatus: 'Trạng thái', thActions: 'Thao tác',
+      thApp: 'Ứng dụng', thInfo: 'Phiên bản', thStatus: 'Trạng thái', thActions: 'Thao tác',
       chkAllTitle: 'Chọn / bỏ chọn tất cả đang hiển thị',
       logStarting: '▶ Đang khởi động...',
       copy: 'Sao chép', copied: 'Đã sao chép ✓', logBtn: 'Nhật ký ({n})',
@@ -215,7 +261,7 @@
       browse: 'Chọn...', dirDefault: 'Mặc định', reinstall: 'Cài lại / Cập nhật',
       openApp: 'Mở', openFolder: 'Mở thư mục', install: 'Cài đặt', installingBtn: 'Đang cài...', waitingBtn: 'Đang chờ',
       pinnedLabel: 'Đã ghim', pinApp: 'Ghim ứng dụng', unpinApp: 'Bỏ ghim',
-      viewSetup: 'Cài đặt ứng dụng', viewPinned: 'Mở nhanh ({n})',
+      viewSetup: 'Cài đặt ứng dụng', viewPinned: 'Mở nhanh',
       managePins: 'Chọn ứng dụng ghim', doneManagePins: 'Xong',
       pinPickerTitle: 'Bấm để ghim hoặc bỏ ghim ứng dụng vào màn hình Mở nhanh:',
       pinEmptyTitle: 'Chưa có ứng dụng nào được ghim',
@@ -240,7 +286,7 @@
       termIncomplete: 'Chưa đồng bộ hết — bấm Áp dụng cấu hình',
       termAutoApplyHint: 'Sẽ tự động cấu hình sau khi cài Terminal / PowerShell / Starship',
       termRowReady: '✔ PowerShell 7 • Starship • ComicShannsMono • {dir}',
-      termRowIncomplete: 'Chưa đồng bộ hoàn chỉnh Terminal Dev (mở để xem / áp dụng)',
+      termRowIncomplete: 'Chưa đồng bộ Terminal Dev',
       termBadgePwsh: 'PowerShell 7',
       termBadgeStarship: 'Starship',
       termBadgeFont: 'ComicShannsMono + VSCode Dark',
@@ -255,7 +301,7 @@
       gitUnsaved: 'Có thay đổi chưa lưu',
       gitMissingHint: 'Chưa cấu hình user.name / user.email',
       gitAutoApplyHint: 'Sẽ tự động áp dụng ngay sau khi cài Git xong',
-      gitRowMissing: 'Chưa cấu hình user.name / user.email (mở để nhập)',
+      gitRowMissing: 'Chưa cấu hình user.name / email',
       gitRowWillApply: 'Sẽ cấu hình sau khi cài: {val}',
       gitRowPreFill: 'Mở dòng để điền sẵn user.name & email trước khi cài'
     },
@@ -265,12 +311,22 @@
       rescan: 'Rescan', settings: 'Settings', close: 'Close',
       setWinget: 'Winget', setWingetDesc: 'Windows package manager, preferred when installing apps', setVersion: 'App version',
       setBaseDir: 'Base install folder',
+      setMinimizeTray: 'Minimize to system tray',
+      setMinimizeTrayDesc: 'Keep running in the Windows system tray when closing the window',
+      setAutoStart: 'Start with Windows',
+      setAutoStartDesc: 'Launch silently in the system tray when Windows starts',
+      installSelfBtn: 'Install app',
+      setSelfInstall: 'Desktop & Start Menu app',
+      setSelfInstallDesc: 'Install Laptop Setup with Desktop & Start Menu shortcuts',
+      setSelfInstallDoneDesc: 'Installed on this PC (Desktop, Start Menu, and Windows Apps)',
+      installSelfAction: 'Install to PC',
+      reinstallSelfAction: 'Refresh shortcuts',
       searchPh: 'Search apps, IDs or categories...',
       tabAll: 'All ({n})', tabMissing: 'Missing ({n})', tabInstalled: 'Installed ({n})',
       rootDir: 'Change...',
       rootDirTitle: 'Set one parent folder for every app (for example C:\\Installers)',
       batch: 'Install selected ({n})',
-      thApp: 'App', thInfo: 'Version & Location', thStatus: 'Status', thActions: 'Actions',
+      thApp: 'App', thInfo: 'Version', thStatus: 'Status', thActions: 'Actions',
       chkAllTitle: 'Select / clear all visible apps',
       logStarting: '▶ Starting...',
       copy: 'Copy', copied: 'Copied ✓', logBtn: 'Log ({n})',
@@ -290,7 +346,7 @@
       browse: 'Browse...', dirDefault: 'Default', reinstall: 'Reinstall / Update',
       openApp: 'Open', openFolder: 'Open folder', install: 'Install', installingBtn: 'Installing...', waitingBtn: 'Waiting',
       pinnedLabel: 'Pinned', pinApp: 'Pin app', unpinApp: 'Unpin',
-      viewSetup: 'App setup', viewPinned: 'Quick launch ({n})',
+      viewSetup: 'App setup', viewPinned: 'Quick launch',
       managePins: 'Manage pinned apps', doneManagePins: 'Done',
       pinPickerTitle: 'Click to pin or unpin apps on your Quick launch screen:',
       pinEmptyTitle: 'No pinned apps yet',
@@ -315,7 +371,7 @@
       termIncomplete: 'Incomplete — click Apply setup',
       termAutoApplyHint: 'Will auto-configure after Terminal / PowerShell / Starship install',
       termRowReady: '✔ PowerShell 7 • Starship • ComicShannsMono • {dir}',
-      termRowIncomplete: 'Terminal Dev setup incomplete (expand to inspect / apply)',
+      termRowIncomplete: 'Terminal Dev setup incomplete',
       termBadgePwsh: 'PowerShell 7',
       termBadgeStarship: 'Starship',
       termBadgeFont: 'ComicShannsMono + VSCode Dark',
@@ -330,7 +386,7 @@
       gitUnsaved: 'Unsaved changes',
       gitMissingHint: 'user.name / user.email not configured yet',
       gitAutoApplyHint: 'Will be applied automatically right after Git installs',
-      gitRowMissing: 'user.name / user.email not set (expand to configure)',
+      gitRowMissing: 'user.name / email not set',
       gitRowWillApply: 'Will apply after install: {val}',
       gitRowPreFill: 'Expand to pre-fill user.name & email before install'
     }
@@ -767,6 +823,26 @@
       const baseEl = document.getElementById('settings-base-dir');
       baseEl.textContent = s.base_dir;
     }
+    const minTrayEl = document.getElementById('chk-min-tray');
+    if (minTrayEl) minTrayEl.checked = s.minimize_to_tray !== false;
+    const autoStartEl = document.getElementById('chk-auto-start');
+    if (autoStartEl) autoStartEl.checked = !!s.auto_start;
+
+    const selfInstalled = !!s.self_installed;
+    const topInstallSelfBtn = document.getElementById('btn-install-self');
+    if (topInstallSelfBtn) topInstallSelfBtn.style.display = selfInstalled ? 'none' : 'inline-flex';
+    const settingsSelfDesc = document.getElementById('settings-self-desc');
+    if (settingsSelfDesc) settingsSelfDesc.textContent = selfInstalled ? T('setSelfInstallDoneDesc') : T('setSelfInstallDesc');
+    const settingsSelfPath = document.getElementById('settings-self-path');
+    if (settingsSelfPath) {
+      settingsSelfPath.style.display = selfInstalled && s.self_install_dir ? 'block' : 'none';
+      settingsSelfPath.textContent = s.self_install_dir || '';
+    }
+    const settingsSelfBtn = document.getElementById('btn-settings-install-self');
+    if (settingsSelfBtn) {
+      settingsSelfBtn.className = 'btn btn-sm ' + (selfInstalled ? 'btn-outline' : 'btn-cobalt');
+      settingsSelfBtn.textContent = selfInstalled ? T('reinstallSelfAction') : T('installSelfAction');
+    }
 
     const upBtn = document.getElementById('btn-self-update');
     if (s.update_available) {
@@ -856,7 +932,7 @@
 
     const isPinnedView = activeView === 'pinned';
     document.getElementById('view-lbl-setup').textContent = T('viewSetup');
-    document.getElementById('view-lbl-pinned').textContent = T('viewPinned', { n: validPinned.length });
+    document.getElementById('view-lbl-pinned').textContent = T('viewPinned');
     document.getElementById('view-tab-setup').classList.toggle('active', !isPinnedView);
     document.getElementById('view-tab-pinned').classList.toggle('active', isPinnedView);
 
@@ -1213,32 +1289,25 @@
         if (a.status_kind === 'installed') {
           chipEl.className = 'chip ready';
           chipTxt.textContent = T('chipInstalled');
-          let gitSubHtml = '';
+          let warnNoteHtml = '';
           if (id === 'git') {
             const gn = (s.git_user_name || '').trim();
             const ge = (s.git_user_email || '').trim();
-            if (gn || ge) {
-              const summary = [gn, ge ? `<${ge}>` : ''].filter(Boolean).join(' ');
-              gitSubHtml = `<div class="git-id-sub ok">Git: ${escapeHtml(summary)}</div>`;
-            } else {
-              gitSubHtml = `<div class="git-id-sub warn">${escapeHtml(T('gitRowMissing'))}</div>`;
+            if (!gn && !ge) {
+              warnNoteHtml = `<span class="info-warn-note">• ${escapeHtml(T('gitRowMissing'))}</span>`;
             }
           } else if (id === 'terminal') {
             const pwshOk = apps.some((x) => x.app_id === 'powershell' && x.status_kind === 'installed');
             const starOk = apps.some((x) => x.app_id === 'starship' && x.status_kind === 'installed');
             const termAllOk = pwshOk && starOk && !!s.terminal_font_ok && !!s.terminal_starship_ok && !!s.terminal_wt_ok && !!s.terminal_dev_dir_ok;
-            const curDir = (s.terminal_starting_dir || s.terminal_draft_dir || '%USERPROFILE%\\dev').trim();
-            if (termAllOk) {
-              const txt = T('termRowReady', { dir: curDir });
-              gitSubHtml = `<div class="git-id-sub ok">${escapeHtml(txt)}</div>`;
-            } else {
-              gitSubHtml = `<div class="git-id-sub warn">${escapeHtml(T('termRowIncomplete'))}</div>`;
+            if (!termAllOk) {
+              warnNoteHtml = `<span class="info-warn-note">• ${escapeHtml(T('termRowIncomplete'))}</span>`;
             }
           }
           infoEl.innerHTML = `<div class="info-main">
             <span class="ver-tag">${escapeHtml(versionLabel(a.version || ''))}</span>
-            <span class="path-preview">${escapeHtml(a.install_dir || '')}</span>
-          </div>${gitSubHtml}`;
+            ${warnNoteHtml}
+          </div>`;
           telVer.textContent = versionLabel(a.version || '');
           telVer.className = 'telemetry-value';
           telMethod.textContent = methodLabel(a.method);
@@ -1248,21 +1317,7 @@
         } else if (a.status_kind === 'not_installed') {
           chipEl.className = 'chip warn';
           chipTxt.textContent = T('chipMissing');
-          const targetPreview = (!hideDirPicker && effectiveDir) ? T('target', { dir: effectiveDir }) : T('targetDefault');
-          let gitSubHtml = '';
-          if (id === 'git') {
-            const dn = (document.getElementById('git-name')?.value || s.git_draft_name || '').trim();
-            const de = (document.getElementById('git-email')?.value || s.git_draft_email || '').trim();
-            if (dn || de) {
-              const val = [dn, de ? `<${de}>` : ''].filter(Boolean).join(' ');
-              gitSubHtml = `<div class="git-id-sub">${escapeHtml(T('gitRowWillApply', { val }))}</div>`;
-            } else {
-              gitSubHtml = `<div class="git-id-sub">${escapeHtml(T('gitRowPreFill'))}</div>`;
-            }
-          }
-          infoEl.innerHTML = `<div class="info-main">
-            <span class="path-preview muted">${escapeHtml(targetPreview)}</span>
-          </div>${gitSubHtml}`;
+          infoEl.innerHTML = `<div class="info-main"><span class="path-preview muted">—</span></div>`;
           telVer.textContent = T('none');
           telVer.className = 'telemetry-value muted';
           telMethod.textContent = T('scanned3');
@@ -1370,6 +1425,8 @@
 
   // ---------------------------------------------------------------- events
   document.getElementById('btn-self-update').addEventListener('click', () => send({ cmd: 'self_update' }));
+  document.getElementById('btn-install-self').addEventListener('click', () => send({ cmd: 'install_self' }));
+  document.getElementById('btn-settings-install-self').addEventListener('click', () => send({ cmd: 'install_self' }));
 
   const settingsModal = document.getElementById('settings-modal');
   const setSettingsOpen = (open) => settingsModal.classList.toggle('open', open);
@@ -1383,6 +1440,12 @@
   });
 
   document.getElementById('btn-root-dir').addEventListener('click', () => send({ cmd: 'browse_root_dir' }));
+  document.getElementById('chk-min-tray').addEventListener('change', (e) => {
+    send({ cmd: 'set_prefs', minimize_to_tray: e.currentTarget.checked });
+  });
+  document.getElementById('chk-auto-start').addEventListener('change', (e) => {
+    send({ cmd: 'set_prefs', auto_start: e.currentTarget.checked });
+  });
 
   document.getElementById('btn-batch-install').addEventListener('click', () => {
     const targets = [];

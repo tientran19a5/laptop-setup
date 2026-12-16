@@ -1,0 +1,641 @@
+#![allow(non_snake_case)]
+#![allow(non_camel_case_types)]
+#![allow(clippy::upper_case_acronyms)]
+
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+
+use crate::win32::{
+    reg_read_string, to_wide, BOOL, DWORD, HKEY, HKEY_CURRENT_USER, HWND, KEY_SET_VALUE, LPARAM,
+    REG_SZ, UINT,
+};
+
+type HINSTANCE = *mut c_void;
+type HICON = *mut c_void;
+type HCURSOR = *mut c_void;
+type HBRUSH = *mut c_void;
+type HMENU = *mut c_void;
+type HANDLE = *mut c_void;
+type WPARAM = usize;
+type LRESULT = isize;
+type ATOM = u16;
+
+const WM_NULL: UINT = 0x0000;
+const WM_DESTROY: UINT = 0x0002;
+const WM_CLOSE: UINT = 0x0010;
+const WM_CONTEXTMENU: UINT = 0x007B;
+const WM_NCDESTROY: UINT = 0x0082;
+const WM_LBUTTONUP: UINT = 0x0202;
+const WM_LBUTTONDBLCLK: UINT = 0x0203;
+const WM_RBUTTONUP: UINT = 0x0205;
+const WM_APP: UINT = 0x8000;
+const WM_TRAYICON: UINT = WM_APP + 1;
+const WM_SHOW_EXISTING: UINT = WM_APP + 2;
+
+const WS_OVERLAPPED: DWORD = 0x0000_0000;
+const GWLP_USERDATA: i32 = -21;
+
+const IMAGE_ICON: UINT = 1;
+const LR_DEFAULTSIZE: UINT = 0x0040;
+const IDI_APPLICATION: *const u16 = std::ptr::without_provenance(32512);
+
+const NIM_ADD: DWORD = 0x0000_0000;
+const NIM_DELETE: DWORD = 0x0000_0002;
+const NIF_MESSAGE: UINT = 0x0000_0001;
+const NIF_ICON: UINT = 0x0000_0002;
+const NIF_TIP: UINT = 0x0000_0004;
+
+const MF_STRING: UINT = 0x0000_0000;
+const MF_GRAYED: UINT = 0x0000_0001;
+const MF_SEPARATOR: UINT = 0x0000_0800;
+
+const TPM_RIGHTBUTTON: UINT = 0x0002;
+const TPM_RETURNCMD: UINT = 0x0100;
+const TPM_NONOTIFY: UINT = 0x0080;
+
+const ERROR_ALREADY_EXISTS: DWORD = 183;
+const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE_NAME: &str = "LaptopSetup";
+const TRAY_CLASS_NAME: &str = "LaptopSetupTrayWindowClass";
+const SINGLE_INSTANCE_MUTEX: &str = r"Local\LaptopSetupSingleInstanceMutex";
+
+const ID_SHOW: usize = 1001;
+const ID_EXIT: usize = 1002;
+const ID_PIN_BASE: usize = 2000;
+
+#[repr(C)]
+struct GUID {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+#[repr(C)]
+struct POINT {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct MSG {
+    hwnd: HWND,
+    message: UINT,
+    wParam: WPARAM,
+    lParam: LPARAM,
+    time: DWORD,
+    pt: POINT,
+}
+
+#[repr(C)]
+struct WNDCLASSW {
+    style: UINT,
+    lpfnWndProc: unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT,
+    cbClsExtra: i32,
+    cbWndExtra: i32,
+    hInstance: HINSTANCE,
+    hIcon: HICON,
+    hCursor: HCURSOR,
+    hbrBackground: HBRUSH,
+    lpszMenuName: *const u16,
+    lpszClassName: *const u16,
+}
+
+#[repr(C)]
+struct NOTIFYICONDATAW {
+    cbSize: DWORD,
+    hWnd: HWND,
+    uID: UINT,
+    uFlags: UINT,
+    uCallbackMessage: UINT,
+    hIcon: HICON,
+    szTip: [u16; 128],
+    dwState: DWORD,
+    dwStateMask: DWORD,
+    szInfo: [u16; 256],
+    uTimeoutOrVersion: UINT,
+    szInfoTitle: [u16; 64],
+    dwInfoFlags: DWORD,
+    guidItem: GUID,
+    hBalloonIcon: HICON,
+}
+
+impl Default for NOTIFYICONDATAW {
+    fn default() -> Self {
+        Self {
+            cbSize: std::mem::size_of::<Self>() as DWORD,
+            hWnd: null_mut(),
+            uID: 1,
+            uFlags: 0,
+            uCallbackMessage: 0,
+            hIcon: null_mut(),
+            szTip: [0; 128],
+            dwState: 0,
+            dwStateMask: 0,
+            szInfo: [0; 256],
+            uTimeoutOrVersion: 0,
+            szInfoTitle: [0; 64],
+            dwInfoFlags: 0,
+            guidItem: GUID {
+                data1: 0,
+                data2: 0,
+                data3: 0,
+                data4: [0; 8],
+            },
+            hBalloonIcon: null_mut(),
+        }
+    }
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(lpModuleName: *const u16) -> HINSTANCE;
+    fn CreateMutexW(
+        lpMutexAttributes: *const c_void,
+        bInitialOwner: BOOL,
+        lpName: *const u16,
+    ) -> HANDLE;
+    fn GetLastError() -> DWORD;
+    fn CloseHandle(hObject: HANDLE) -> BOOL;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClassW(lpWndClass: *const WNDCLASSW) -> ATOM;
+    fn CreateWindowExW(
+        dwExStyle: DWORD,
+        lpClassName: *const u16,
+        lpWindowName: *const u16,
+        dwStyle: DWORD,
+        x: i32,
+        y: i32,
+        nWidth: i32,
+        nHeight: i32,
+        hWndParent: HWND,
+        hMenu: HMENU,
+        hInstance: HINSTANCE,
+        lpParam: *const c_void,
+    ) -> HWND;
+    fn DefWindowProcW(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
+    fn GetMessageW(lpMsg: *mut MSG, hWnd: HWND, wMsgFilterMin: UINT, wMsgFilterMax: UINT) -> BOOL;
+    fn TranslateMessage(lpMsg: *const MSG) -> BOOL;
+    fn DispatchMessageW(lpMsg: *const MSG) -> LRESULT;
+    fn PostQuitMessage(nExitCode: i32);
+    fn PostMessageW(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) -> BOOL;
+    fn DestroyWindow(hwnd: HWND) -> BOOL;
+    fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
+    fn SetForegroundWindow(hwnd: HWND) -> BOOL;
+    fn RegisterWindowMessageW(lpString: *const u16) -> UINT;
+    fn SetWindowLongPtrW(hwnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
+    fn GetWindowLongPtrW(hwnd: HWND, nIndex: i32) -> isize;
+    fn LoadImageW(
+        hInst: HINSTANCE,
+        name: *const u16,
+        type_: UINT,
+        cx: i32,
+        cy: i32,
+        fuLoad: UINT,
+    ) -> HANDLE;
+    fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
+    fn DestroyIcon(hIcon: HICON) -> BOOL;
+    fn CreatePopupMenu() -> HMENU;
+    fn AppendMenuW(hMenu: HMENU, uFlags: UINT, uIDNewItem: usize, lpNewItem: *const u16) -> BOOL;
+    fn SetMenuDefaultItem(hMenu: HMENU, uItem: UINT, fByPos: UINT) -> BOOL;
+    fn TrackPopupMenuEx(
+        hMenu: HMENU,
+        uFlags: UINT,
+        x: i32,
+        y: i32,
+        hwnd: HWND,
+        lptpm: *const c_void,
+    ) -> BOOL;
+    fn DestroyMenu(hMenu: HMENU) -> BOOL;
+    fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *const NOTIFYICONDATAW) -> BOOL;
+}
+
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegOpenKeyExW(
+        hKey: HKEY,
+        lpSubKey: *const u16,
+        ulOptions: DWORD,
+        samDesired: DWORD,
+        phkResult: *mut HKEY,
+    ) -> i32;
+    fn RegSetValueExW(
+        hKey: HKEY,
+        lpValueName: *const u16,
+        Reserved: DWORD,
+        dwType: DWORD,
+        lpData: *const u8,
+        cbData: DWORD,
+    ) -> i32;
+    fn RegDeleteValueW(hKey: HKEY, lpValueName: *const u16) -> i32;
+    fn RegCloseKey(hKey: HKEY) -> i32;
+}
+
+#[derive(Debug, Clone)]
+pub enum TrayAction {
+    ShowWindow,
+    LaunchApp(String),
+    Exit,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TrayMenuState {
+    pub english: bool,
+    pub pinned: Vec<(String, String, bool)>,
+}
+
+struct TrayContext {
+    state: Arc<Mutex<TrayMenuState>>,
+    on_action: Box<dyn Fn(TrayAction) + Send + Sync>,
+    hicon: HICON,
+    taskbar_created_msg: UINT,
+}
+
+pub struct TrayHandle {
+    hwnd: AtomicIsize,
+    state: Arc<Mutex<TrayMenuState>>,
+}
+
+impl TrayHandle {
+    pub fn start<F>(initial_state: TrayMenuState, on_action: F) -> Option<Self>
+    where
+        F: Fn(TrayAction) + Send + Sync + 'static,
+    {
+        let state = Arc::new(Mutex::new(initial_state));
+        let thread_state = Arc::clone(&state);
+        let (tx, rx) = mpsc::channel::<isize>();
+
+        std::thread::spawn(move || unsafe {
+            let hinst = GetModuleHandleW(null());
+            let class_w = to_wide(TRAY_CLASS_NAME);
+            let wc = WNDCLASSW {
+                style: 0,
+                lpfnWndProc: tray_wnd_proc,
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinst,
+                hIcon: null_mut(),
+                hCursor: null_mut(),
+                hbrBackground: null_mut(),
+                lpszMenuName: null(),
+                lpszClassName: class_w.as_ptr(),
+            };
+            RegisterClassW(&wc);
+
+            let title_w = to_wide("Laptop Setup Tray");
+            let hwnd = CreateWindowExW(
+                0,
+                class_w.as_ptr(),
+                title_w.as_ptr(),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                hinst,
+                null(),
+            );
+            if hwnd.is_null() {
+                let _ = tx.send(0);
+                return;
+            }
+
+            let mut hicon = LoadImageW(
+                hinst,
+                std::ptr::without_provenance::<u16>(1),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTSIZE,
+            ) as HICON;
+            if hicon.is_null() {
+                hicon = LoadIconW(null_mut(), IDI_APPLICATION);
+            }
+
+            let taskbar_msg_w = to_wide("TaskbarCreated");
+            let taskbar_created_msg = RegisterWindowMessageW(taskbar_msg_w.as_ptr());
+
+            let ctx = Box::new(TrayContext {
+                state: thread_state,
+                on_action: Box::new(on_action),
+                hicon,
+                taskbar_created_msg,
+            });
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(ctx) as isize);
+
+            add_tray_icon(hwnd, hicon);
+            let _ = tx.send(hwnd as isize);
+
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+
+        let hwnd_raw = rx.recv().ok()?;
+        if hwnd_raw == 0 {
+            return None;
+        }
+        Some(Self {
+            hwnd: AtomicIsize::new(hwnd_raw),
+            state,
+        })
+    }
+
+    pub fn update_state(&self, new_state: TrayMenuState) {
+        if let Ok(mut guard) = self.state.lock() {
+            *guard = new_state;
+        }
+    }
+
+    pub fn destroy(&self) {
+        let raw = self.hwnd.swap(0, Ordering::SeqCst);
+        if raw != 0 {
+            unsafe {
+                PostMessageW(raw as HWND, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+}
+
+impl Drop for TrayHandle {
+    fn drop(&mut self) {
+        self.destroy();
+    }
+}
+
+unsafe fn add_tray_icon(hwnd: HWND, hicon: HICON) {
+    let mut nid = NOTIFYICONDATAW {
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+        uCallbackMessage: WM_TRAYICON,
+        hIcon: hicon,
+        ..Default::default()
+    };
+    let tip = to_wide("Laptop Setup");
+    let copy_len = tip.len().min(nid.szTip.len());
+    nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+    Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+unsafe fn remove_tray_icon(hwnd: HWND) {
+    let nid = NOTIFYICONDATAW {
+        hWnd: hwnd,
+        uID: 1,
+        ..Default::default()
+    };
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+}
+
+unsafe fn show_context_menu(hwnd: HWND, ctx: &TrayContext) {
+    let snapshot = ctx
+        .state
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+
+    let hmenu = CreatePopupMenu();
+    if hmenu.is_null() {
+        return;
+    }
+
+    let open_lbl = to_wide(if snapshot.english {
+        "Open Laptop Setup"
+    } else {
+        "Mở Laptop Setup"
+    });
+    AppendMenuW(hmenu, MF_STRING, ID_SHOW, open_lbl.as_ptr());
+    SetMenuDefaultItem(hmenu, ID_SHOW as UINT, 0);
+
+    if !snapshot.pinned.is_empty() {
+        AppendMenuW(hmenu, MF_SEPARATOR, 0, null());
+        for (i, (_app_id, name, installed)) in snapshot.pinned.iter().enumerate() {
+            let item_w = to_wide(name);
+            let flags = MF_STRING | if *installed { 0 } else { MF_GRAYED };
+            AppendMenuW(hmenu, flags, ID_PIN_BASE + i, item_w.as_ptr());
+        }
+    }
+
+    AppendMenuW(hmenu, MF_SEPARATOR, 0, null());
+    let exit_lbl = to_wide(if snapshot.english { "Exit" } else { "Thoát" });
+    AppendMenuW(hmenu, MF_STRING, ID_EXIT, exit_lbl.as_ptr());
+
+    let mut pt = POINT { x: 0, y: 0 };
+    GetCursorPos(&mut pt);
+    SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenuEx(
+        hmenu,
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        pt.x,
+        pt.y,
+        hwnd,
+        null(),
+    ) as usize;
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(hmenu);
+
+    if cmd == ID_SHOW {
+        (ctx.on_action)(TrayAction::ShowWindow);
+    } else if cmd == ID_EXIT {
+        (ctx.on_action)(TrayAction::Exit);
+    } else if cmd >= ID_PIN_BASE {
+        let idx = cmd - ID_PIN_BASE;
+        if let Some((app_id, _, true)) = snapshot.pinned.get(idx) {
+            (ctx.on_action)(TrayAction::LaunchApp(app_id.clone()));
+        }
+    }
+}
+
+unsafe extern "system" fn tray_wnd_proc(
+    hwnd: HWND,
+    msg: UINT,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ctx_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TrayContext;
+    if !ctx_ptr.is_null() {
+        let ctx = &*ctx_ptr;
+        if ctx.taskbar_created_msg != 0 && msg == ctx.taskbar_created_msg {
+            add_tray_icon(hwnd, ctx.hicon);
+            return 0;
+        }
+        match msg {
+            WM_TRAYICON => {
+                let mouse_msg = (lparam as u32) & 0xFFFF;
+                if mouse_msg == WM_LBUTTONUP || mouse_msg == WM_LBUTTONDBLCLK {
+                    (ctx.on_action)(TrayAction::ShowWindow);
+                } else if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_CONTEXTMENU {
+                    show_context_menu(hwnd, ctx);
+                }
+                return 0;
+            }
+            WM_SHOW_EXISTING => {
+                (ctx.on_action)(TrayAction::ShowWindow);
+                return 0;
+            }
+            WM_CLOSE => {
+                remove_tray_icon(hwnd);
+                if !ctx.hicon.is_null() {
+                    DestroyIcon(ctx.hicon);
+                }
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            WM_NCDESTROY => {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                drop(Box::from_raw(ctx_ptr));
+                return 0;
+            }
+            _ => {}
+        }
+    }
+    if msg == WM_DESTROY {
+        PostQuitMessage(0);
+        return 0;
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+pub struct SingleInstanceGuard(isize);
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            unsafe {
+                CloseHandle(self.0 as HANDLE);
+            }
+        }
+    }
+}
+
+pub fn acquire_single_instance(wait_for_restart: bool) -> Option<SingleInstanceGuard> {
+    let mutex_w = to_wide(SINGLE_INSTANCE_MUTEX);
+    let max_tries = if wait_for_restart { 20 } else { 1 };
+    for attempt in 0..max_tries {
+        let handle = unsafe { CreateMutexW(null(), 0, mutex_w.as_ptr()) };
+        if handle.is_null() {
+            return Some(SingleInstanceGuard(0));
+        }
+        let err = unsafe { GetLastError() };
+        if err != ERROR_ALREADY_EXISTS {
+            return Some(SingleInstanceGuard(handle as isize));
+        }
+        unsafe {
+            CloseHandle(handle);
+        }
+        if wait_for_restart && attempt + 1 < max_tries {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    }
+
+    if !wait_for_restart {
+        let class_w = to_wide(TRAY_CLASS_NAME);
+        let existing = unsafe { FindWindowW(class_w.as_ptr(), null()) };
+        if !existing.is_null() {
+            unsafe {
+                PostMessageW(existing, WM_SHOW_EXISTING, 0, 0);
+            }
+        }
+    }
+    None
+}
+
+pub fn is_auto_start_enabled() -> bool {
+    reg_read_string(HKEY_CURRENT_USER, RUN_SUBKEY, RUN_VALUE_NAME)
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+}
+
+pub fn set_auto_start_enabled(enabled: bool) -> bool {
+    let subkey_w = to_wide(RUN_SUBKEY);
+    let value_w = to_wide(RUN_VALUE_NAME);
+    let mut hkey: HKEY = 0;
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey_w.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if status != 0 {
+        return false;
+    }
+
+    let ok = if enabled {
+        let exe_opt = crate::self_install::installed_exe_path()
+            .filter(|p| p.is_file())
+            .or_else(|| std::env::current_exe().ok());
+        if let Some(exe) = exe_opt {
+            let cmd = format!("\"{}\" --tray", exe.to_string_lossy());
+            let data_w = to_wide(&cmd);
+            let byte_len = (data_w.len() * std::mem::size_of::<u16>()) as DWORD;
+            unsafe {
+                RegSetValueExW(
+                    hkey,
+                    value_w.as_ptr(),
+                    0,
+                    REG_SZ,
+                    data_w.as_ptr() as *const u8,
+                    byte_len,
+                ) == 0
+            }
+        } else {
+            false
+        }
+    } else {
+        let res = unsafe { RegDeleteValueW(hkey, value_w.as_ptr()) };
+        // ERROR_SUCCESS (0) or ERROR_FILE_NOT_FOUND (2) both mean value is absent
+        res == 0 || res == 2
+    };
+
+    unsafe {
+        RegCloseKey(hkey);
+    }
+    ok
+}
+
+pub fn bring_window_to_front(hwnd: crate::win32::HWND) {
+    if !hwnd.is_null() {
+        unsafe {
+            SetForegroundWindow(hwnd as HWND);
+        }
+    }
+}
+
+pub fn request_existing_exit() {
+    let class_w = to_wide(TRAY_CLASS_NAME);
+    let existing = unsafe { FindWindowW(class_w.as_ptr(), null()) };
+    if !existing.is_null() {
+        unsafe {
+            PostMessageW(existing, WM_CLOSE, 0, 0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NOTIFYICONDATAW;
+
+    #[test]
+    fn test_notify_icon_data_size_matches_win32_x64() {
+        if cfg!(target_pointer_width = "64") {
+            assert_eq!(std::mem::size_of::<NOTIFYICONDATAW>(), 976);
+        }
+    }
+}

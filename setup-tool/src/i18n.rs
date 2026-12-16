@@ -42,6 +42,8 @@ pub struct Prefs {
     pub terminal_line_height: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_apps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimize_to_tray: Option<bool>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -97,6 +99,10 @@ pub fn resolve_lang(prefs: &Prefs) -> &'static str {
     } else {
         "en"
     }
+}
+
+pub fn resolve_minimize_to_tray(prefs: &Prefs) -> bool {
+    prefs.minimize_to_tray.unwrap_or(true)
 }
 
 /// Human-readable label for a detection method key (`registry` / `msix` / `directory` / `path`).
@@ -156,6 +162,7 @@ mod tests {
             terminal_font_size: Some(11),
             terminal_line_height: Some("1.35".into()),
             pinned_apps: vec!["vscode".into(), "terminal".into()],
+            minimize_to_tray: Some(false),
         };
         let json = serde_json::to_string(&populated).unwrap();
         let back: Prefs = serde_json::from_str(&json).unwrap();

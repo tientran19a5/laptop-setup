@@ -612,7 +612,7 @@ html, body {
 
 .table-head {
   display: grid;
-  grid-template-columns: 36px 240px 1fr 120px 128px;
+  grid-template-columns: 36px 260px 1fr 120px 128px;
   align-items: center;
   gap: 10px;
   height: 38px;
@@ -673,7 +673,7 @@ html, body {
 
 .row-summary {
   display: grid;
-  grid-template-columns: 36px 240px 1fr 120px 128px;
+  grid-template-columns: 36px 260px 1fr 120px 128px;
   align-items: center;
   gap: 10px;
   min-height: 52px;
@@ -810,6 +810,22 @@ html, body {
   border-radius: 4px;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
+}
+
+.row-summary .ver-tag {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.info-warn-note {
+  font-size: 11.5px;
+  color: var(--warn-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .path-preview {
@@ -1736,4 +1752,54 @@ html, body {
 .btn-pin-drawer.is-pinned {
   border-color: var(--border-strong);
   background: var(--bg-elevated);
+}
+
+/* Toggle Switch (Settings Modal) */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 20px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.switch-slider {
+  position: absolute;
+  inset: 0;
+  background: var(--border-strong);
+  border-radius: 999px;
+  transition: background-color 140ms ease;
+}
+
+.switch-slider::before {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  left: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 140ms ease;
+}
+
+.switch input:checked + .switch-slider {
+  background: var(--cobalt);
+}
+
+.switch input:checked + .switch-slider::before {
+  transform: translateX(18px);
+}
+
+.switch input:focus-visible + .switch-slider {
+  outline: 2px solid rgba(51, 208, 151, 0.6);
+  outline-offset: 2px;
 }
