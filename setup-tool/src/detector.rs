@@ -1,4 +1,4 @@
-use crate::catalog::AppSpec;
+use crate::catalog::{AppSpec, InstallerKind};
 use crate::win32::{
     enumerate_appx_packages, enumerate_uninstall_entries, expand_env_vars, read_exe_file_version,
     reg_read_string, AppxPackageEntry, UninstallEntry, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
@@ -372,7 +372,10 @@ fn detect_layer1c_appx(spec: &AppSpec, appx_packages: &[AppxPackageEntry]) -> Op
 
 fn detect_layer2_dirs(spec: &AppSpec, custom_dir_hint: Option<&str>) -> Option<DetectionStatus> {
     let mut dir_candidates: Vec<PathBuf> = Vec::new();
-    if let Some(hint) = custom_dir_hint {
+    // MSIX packages are registered by Windows (layer 1c). Their folders under `WindowsApps` can linger
+    // on disk after removal, so an auto-filled folder hint must never count as proof of installation.
+    let hint_allowed = !matches!(spec.installer_kind, InstallerKind::Msix);
+    if let Some(hint) = custom_dir_hint.filter(|_| hint_allowed) {
         let trimmed = hint.trim().trim_matches('"');
         if !trimmed.is_empty() {
             dir_candidates.push(PathBuf::from(expand_env_vars(trimmed)));
@@ -581,6 +584,46 @@ mod tests {
         assert!(matches_uninstall_prefix("Anki (x64)", &["Anki"]));
         assert!(!matches_uninstall_prefix("AnkiDroid", &["Anki"]));
         assert!(!matches_uninstall_prefix("AnkiConnect", &["Anki"]));
+    }
+
+    #[test]
+    fn test_msix_spec_ignores_leftover_dir_hint() {
+        static MSIX_SPEC: AppSpec = AppSpec {
+            id: "test_msix",
+            name: "Test Msix",
+            icon_svg: "",
+            publisher: "Test",
+            category: "Test",
+            category_en: "Test",
+            description: "Test",
+            description_en: "Test",
+            winget_id: "Test.Msix",
+            default_custom_dir: r"C:\Installers\TestMsix",
+            folder_leaf_name: "TestMsix",
+            uninstall_reg_subkeys: &[],
+            uninstall_name_prefixes: &[],
+            appx_package_prefixes: &["Test.Msix_"],
+            standard_dirs: &[],
+            exe_rel_path: "msixapp.exe",
+            cli_shim_rel_paths: &[],
+            cli_cmd: "",
+            package_json_rel_path: None,
+            dist_info_pkg: None,
+            github_latest_asset: None,
+            direct_download_urls: &[],
+            installer_filename: "t.msixbundle",
+            installer_kind: InstallerKind::Msix,
+        };
+
+        let tmp = std::env::temp_dir().join(format!("laptop-setup-msix-left-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join("msixapp.exe"), b"MZ").unwrap();
+
+        let hint = tmp.to_string_lossy().to_string();
+        let res = detect_layer2_dirs(&MSIX_SPEC, Some(&hint));
+        let _ = fs::remove_dir_all(&tmp);
+        assert!(res.is_none(), "leftover MSIX folder must not count as installed");
     }
 
     #[test]
