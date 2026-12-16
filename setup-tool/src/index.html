@@ -24,15 +24,12 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.3.7</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.3.8</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
       <div class="topbar-actions">
-        <div id="winget-chip" class="chip">
-          <span class="chip-dot"></span>
-          <span id="winget-text"></span>
-        </div>
+        <button id="btn-self-update" class="btn btn-cobalt update-pill" type="button" style="display:none"></button>
         <div class="seg" role="group" aria-label="Language">
           <button class="seg-btn" id="lang-en" data-lang="en" type="button">EN</button>
           <button class="seg-btn" id="lang-vi" data-lang="vi" type="button">VI</button>
@@ -48,17 +45,40 @@
           </svg>
           <span data-i18n="rescan"></span>
         </button>
+        <button id="btn-settings" class="btn btn-outline" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+          <span data-i18n="settings"></span>
+        </button>
       </div>
     </header>
 
-    <div class="update-banner" id="update-banner">
-      <div class="update-text">
-        <span id="update-msg"></span>
-        <span class="update-err" id="update-err"></span>
-      </div>
-      <div class="update-actions">
-        <button id="btn-self-update" class="btn btn-cobalt btn-sm" type="button"></button>
-        <button id="btn-dismiss-update" class="btn btn-ghost" type="button" data-i18n="dismiss"></button>
+    <div class="modal" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="settings-title" data-i18n="settings"></h2>
+          <button id="btn-settings-close" class="btn btn-ghost" type="button" data-i18n="close"></button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
+            <div class="setting-name" data-i18n="setWinget"></div>
+            <div class="setting-desc" data-i18n="setWingetDesc"></div>
+          </div>
+          <div id="winget-chip" class="chip">
+            <span class="chip-dot"></span>
+            <span id="winget-text"></span>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
+            <div class="setting-name" data-i18n="setVersion"></div>
+          </div>
+          <span class="app-ver-tag" id="settings-ver"></span>
+        </div>
       </div>
     </div>
 
@@ -126,7 +146,8 @@
     vi: {
       subtitle: 'Bấm vào từng dòng để chỉnh thư mục cài đặt riêng',
       themeLight: 'Sáng', themeDark: 'Tối',
-      rescan: 'Quét lại', dismiss: 'Ẩn',
+      rescan: 'Quét lại', settings: 'Cài đặt', close: 'Đóng',
+      setWinget: 'Winget', setWingetDesc: 'Trình cài gói của Windows, được ưu tiên dùng khi cài phần mềm', setVersion: 'Phiên bản ứng dụng',
       searchPh: 'Tìm ứng dụng, ID hoặc nhóm...',
       tabAll: 'Tất cả ({n})', tabMissing: 'Chưa cài ({n})', tabInstalled: 'Đã cài ({n})',
       rootDir: 'Đổi thư mục gốc...',
@@ -137,8 +158,8 @@
       logStarting: '▶ Đang khởi động...',
       copy: 'Sao chép', copied: 'Đã sao chép ✓', logBtn: 'Nhật ký ({n})',
       wingetChecking: 'Winget: đang kiểm tra', wingetDirect: 'Tải trực tiếp',
-      updateMsg: '✨ Đã có phiên bản Laptop Setup mới trên GitHub (v{cur} → {remote})',
-      updateBtn: 'Cập nhật & mở lại ngay', updating: 'Đang tải & cập nhật...',
+      updateFailed: 'Cập nhật lỗi, thử lại',
+      updateBtn: 'Cập nhật {remote}', updating: 'Đang cập nhật...',
       splash: 'Đang quét hệ thống...',
       chipScanning: 'Đang quét', chipInstalled: 'Đã cài đặt', chipMissing: 'Chưa cài đặt',
       chipQueued: 'Chờ tới lượt', chipInstalling: 'Đang cài...', chipFailed: 'Thất bại',
@@ -158,7 +179,8 @@
     en: {
       subtitle: 'Click a row to set its install folder',
       themeLight: 'Light', themeDark: 'Dark',
-      rescan: 'Rescan', dismiss: 'Dismiss',
+      rescan: 'Rescan', settings: 'Settings', close: 'Close',
+      setWinget: 'Winget', setWingetDesc: 'Windows package manager, preferred when installing apps', setVersion: 'App version',
       searchPh: 'Search apps, IDs or categories...',
       tabAll: 'All ({n})', tabMissing: 'Missing ({n})', tabInstalled: 'Installed ({n})',
       rootDir: 'Set base folder...',
@@ -169,8 +191,8 @@
       logStarting: '▶ Starting...',
       copy: 'Copy', copied: 'Copied ✓', logBtn: 'Log ({n})',
       wingetChecking: 'Winget: checking', wingetDirect: 'Direct download',
-      updateMsg: '✨ A new Laptop Setup version is available on GitHub (v{cur} → {remote})',
-      updateBtn: 'Update & relaunch', updating: 'Downloading & updating...',
+      updateFailed: 'Update failed, retry',
+      updateBtn: 'Update {remote}', updating: 'Updating...',
       splash: 'Scanning your system...',
       chipScanning: 'Scanning', chipInstalled: 'Installed', chipMissing: 'Not installed',
       chipQueued: 'Queued', chipInstalling: 'Installing...', chipFailed: 'Failed',
@@ -231,7 +253,6 @@
   const expandedIds = new Set();
   const focusedInputs = new Set();
   const userEditedInputs = new Set();
-  let dismissedVersion = null;
   let lastLogSeq = -1;
   const splashStart = performance.now();
   let splashDone = false;
@@ -430,21 +451,19 @@
     const s = latestState;
     if (s.app_version) {
       document.getElementById('app-ver-tag').textContent = 'v' + s.app_version;
+      document.getElementById('settings-ver').textContent = 'v' + s.app_version;
     }
 
-    const upBanner = document.getElementById('update-banner');
-    const remoteVer = s.update_remote_version || '';
-    if (s.update_available && dismissedVersion !== remoteVer) {
-      upBanner.classList.add('visible');
-      document.getElementById('update-msg').textContent =
-        T('updateMsg', { cur: s.app_version || '', remote: remoteVer });
-      document.getElementById('update-err').textContent = s.update_error ? `— ${s.update_error}` : '';
-      const upBtn = document.getElementById('btn-self-update');
+    const upBtn = document.getElementById('btn-self-update');
+    if (s.update_available) {
+      upBtn.style.display = 'inline-flex';
       upBtn.disabled = !!s.update_in_progress;
-      upBtn.textContent = s.update_in_progress ? T('updating') : T('updateBtn');
-      document.getElementById('btn-dismiss-update').style.display = s.update_in_progress ? 'none' : 'inline-flex';
+      upBtn.textContent = s.update_in_progress
+        ? T('updating')
+        : (s.update_error ? T('updateFailed') : T('updateBtn', { remote: s.update_remote_version || '' }));
+      upBtn.title = s.update_error || '';
     } else {
-      upBanner.classList.remove('visible');
+      upBtn.style.display = 'none';
     }
 
     const wgChip = document.getElementById('winget-chip');
@@ -672,13 +691,14 @@
   // ---------------------------------------------------------------- events
   document.getElementById('btn-self-update').addEventListener('click', () => send({ cmd: 'self_update' }));
 
-  document.getElementById('btn-dismiss-update').addEventListener('click', () => {
-    dismissedVersion = latestState.update_remote_version || '__dismissed__';
-    renderAll();
-  });
+  const settingsModal = document.getElementById('settings-modal');
+  const setSettingsOpen = (open) => settingsModal.classList.toggle('open', open);
+  document.getElementById('btn-settings').addEventListener('click', () => setSettingsOpen(true));
+  document.getElementById('btn-settings-close').addEventListener('click', () => setSettingsOpen(false));
+  settingsModal.addEventListener('click', (e) => { if (e.target === settingsModal) setSettingsOpen(false); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') setSettingsOpen(false); });
 
   document.getElementById('btn-refresh').addEventListener('click', () => {
-    dismissedVersion = null;
     send({ cmd: 'refresh_all', custom_dirs: gatherCustomDirs() });
   });
 
