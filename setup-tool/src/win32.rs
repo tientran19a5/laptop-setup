@@ -19,6 +19,7 @@ pub const HKEY_CURRENT_USER: HKEY = 0x8000_0001_u32 as i32 as isize;
 pub const HKEY_LOCAL_MACHINE: HKEY = 0x8000_0002_u32 as i32 as isize;
 
 pub const KEY_READ: DWORD = 0x0002_0019;
+pub const KEY_SET_VALUE: DWORD = 0x0002;
 pub const KEY_WOW64_64KEY: DWORD = 0x0100;
 pub const KEY_WOW64_32KEY: DWORD = 0x0200;
 pub const REG_SZ: DWORD = 1;
@@ -133,6 +134,7 @@ extern "system" {
         lpData: *mut u8,
         lpcbData: *mut DWORD,
     ) -> i32;
+    pub fn RegDeleteValueW(hKey: HKEY, lpValueName: *const u16) -> i32;
     pub fn RegCloseKey(hKey: HKEY) -> i32;
 }
 
@@ -309,6 +311,42 @@ pub fn reg_read_string(root: HKEY, subkey: &str, value_name: &str) -> Option<Str
     }
 
     None
+}
+
+/// Removes orphaned `SteamPath` and `SteamExe` values under `HKCU\Software\Valve\Steam`
+/// when `steam.exe` no longer exists at that path, preventing `SteamSetup.exe` from
+/// silently reusing a deleted installation directory.
+pub fn clean_stale_steam_hkcu_path() {
+    let Some(steam_path) = reg_read_string(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath")
+    else {
+        return;
+    };
+    if std::path::Path::new(&steam_path).join("steam.exe").is_file() {
+        return;
+    }
+
+    let subkey_w = to_wide(r"Software\Valve\Steam");
+    let mut hkey: HKEY = 0;
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey_w.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if status == 0 {
+        for val_name in ["SteamPath", "SteamExe"] {
+            let val_w = to_wide(val_name);
+            unsafe {
+                RegDeleteValueW(hkey, val_w.as_ptr());
+            }
+        }
+        unsafe {
+            RegCloseKey(hkey);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

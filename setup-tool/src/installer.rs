@@ -1,14 +1,16 @@
-use crate::catalog::{AppSpec, InstallerKind};
+use crate::catalog::{AppSpec, InstallerKind, APPS};
 use crate::detector::{
     check_winget_version, detect_app, detect_app_with_ctx, DetectionStatus, ScanContext,
     CREATE_NO_WINDOW,
 };
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,6 +20,11 @@ pub enum WorkerEvent {
     StatusUpdated {
         app_id: String,
         status: DetectionStatus,
+    },
+    SilentScanCompleted(Vec<(&'static str, DetectionStatus)>),
+    CustomDirReset {
+        app_id: String,
+        dir: String,
     },
     Log(String),
     InstallFinished {
@@ -239,8 +246,93 @@ fn resolve_github_latest_url(api_url: &str, prefix: &str, suffix: &str) -> Optio
     extract_github_asset_url(&body, prefix, suffix)
 }
 
+pub type HintMap = Arc<Mutex<HashMap<&'static str, String>>>;
+
+static MANUAL_OR_INSTALL_BUSY: AtomicUsize = AtomicUsize::new(0);
+static SILENT_SCAN_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static APP_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
+
+struct BusyGuard;
+
+impl BusyGuard {
+    fn new() -> Self {
+        MANUAL_OR_INSTALL_BUSY.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        MANUAL_OR_INSTALL_BUSY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct InFlightResetGuard;
+
+impl Drop for InFlightResetGuard {
+    fn drop(&mut self) {
+        SILENT_SCAN_IN_FLIGHT.store(false, Ordering::SeqCst);
+    }
+}
+
+pub fn trigger_silent_scan_async(hints: HintMap, bus: EventBus) {
+    if MANUAL_OR_INSTALL_BUSY.load(Ordering::SeqCst) > 0 {
+        return;
+    }
+    if SILENT_SCAN_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    std::thread::spawn(move || {
+        let _reset = InFlightResetGuard;
+        if MANUAL_OR_INSTALL_BUSY.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        let hint_snapshot: HashMap<&'static str, String> = hints
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+
+        let ctx = ScanContext::capture();
+        let mut results = Vec::with_capacity(APPS.len());
+        for spec in APPS {
+            if MANUAL_OR_INSTALL_BUSY.load(Ordering::SeqCst) > 0 {
+                return;
+            }
+            let hint = hint_snapshot
+                .get(spec.id)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
+            let status = detect_app_with_ctx(spec, hint, &ctx);
+            results.push((spec.id, status));
+        }
+
+        if MANUAL_OR_INSTALL_BUSY.load(Ordering::SeqCst) == 0 {
+            bus.push(WorkerEvent::SilentScanCompleted(results));
+        }
+    });
+}
+
+pub fn start_background_app_watcher(hints: HintMap, bus: EventBus) {
+    if APP_WATCHER_STARTED
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(2000));
+        trigger_silent_scan_async(Arc::clone(&hints), bus.clone());
+    });
+}
+
 pub fn scan_all_async(targets: Vec<(&'static AppSpec, String)>, bus: EventBus) {
     std::thread::spawn(move || {
+        let _busy = BusyGuard::new();
         let ctx = ScanContext::capture();
         for (spec, custom_dir) in targets {
             let hint = if custom_dir.trim().is_empty() {
@@ -307,9 +399,57 @@ pub fn is_winget_ok_code(code: Option<i32>) -> bool {
     matches!(code, Some(0)) || matches!(code.map(|c| c as u32), Some(0x8A15_002B | 0x8A15_0061))
 }
 
-pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: EventBus) {
+pub fn resolve_effective_install_dir(
+    spec: &'static AppSpec,
+    custom_dir_raw: &str,
+    default_dir: &str,
+    user_customized_dir: bool,
+) -> (String, bool) {
+    if user_customized_dir {
+        return (custom_dir_raw.to_string(), false);
+    }
+    let trimmed = custom_dir_raw.trim();
+    let default_trimmed = default_dir.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(default_trimmed) {
+        return (custom_dir_raw.to_string(), false);
+    }
+
+    if matches!(detect_app(spec, Some(trimmed)), DetectionStatus::NotInstalled) {
+        (default_dir.to_string(), true)
+    } else {
+        (custom_dir_raw.to_string(), false)
+    }
+}
+
+pub fn install_app_async(
+    spec: &'static AppSpec,
+    custom_dir_raw: String,
+    default_dir: String,
+    user_customized_dir: bool,
+    bus: EventBus,
+) {
     std::thread::spawn(move || {
-        let custom_dir = match sanitize_custom_dir(&custom_dir_raw) {
+        let _busy = BusyGuard::new();
+        let (effective_dir_raw, was_reset) = resolve_effective_install_dir(
+            spec,
+            &custom_dir_raw,
+            &default_dir,
+            user_customized_dir,
+        );
+        if was_reset {
+            bus.push(WorkerEvent::CustomDirReset {
+                app_id: spec.id.to_string(),
+                dir: effective_dir_raw.clone(),
+            });
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "ℹ [{}] Thư mục cũ không còn tồn tại; đặt lại về mặc định: {}",
+                "ℹ [{}] Previous folder no longer exists; reset to default: {}",
+                spec.name,
+                effective_dir_raw
+            )));
+        }
+
+        let custom_dir = match sanitize_custom_dir(&effective_dir_raw) {
             Ok(d) => d,
             Err(err) => {
                 bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, err)));
@@ -320,6 +460,10 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 return;
             }
         };
+
+        if spec.id == "steam" && matches!(detect_app(spec, None), DetectionStatus::NotInstalled) {
+            crate::win32::clean_stale_steam_hkcu_path();
+        }
 
         let dir_hint = custom_dir.as_deref();
         if let Some(dir) = dir_hint {
@@ -981,5 +1125,52 @@ mod tests {
         assert!(is_winget_ok_code(Some(0x8A15_0061u32 as i32)));
         assert!(!is_winget_ok_code(Some(1)));
         assert!(!is_winget_ok_code(None));
+    }
+
+    #[test]
+    fn test_resolve_effective_install_dir_snaps_deleted_auto_dir_to_default() {
+        static TEST_SPEC: AppSpec = AppSpec {
+            id: "test_steam",
+            name: "Test Steam",
+            icon_svg: "",
+            publisher: "Valve",
+            category: "Test",
+            category_en: "Test",
+            description: "Test",
+            description_en: "Test",
+            winget_id: "Valve.Steam",
+            default_custom_dir: r"C:\Installers\Steam",
+            folder_leaf_name: "Steam",
+            uninstall_reg_subkeys: &[],
+            uninstall_name_prefixes: &[],
+            standard_dirs: &[],
+            exe_rel_path: "nonexistent_test_app_99999.exe",
+            cli_shim_rel_paths: &[],
+            cli_cmd: "",
+            package_json_rel_path: None,
+            dist_info_pkg: None,
+            github_latest_asset: None,
+            direct_download_urls: &[],
+            installer_filename: "TestSetup.exe",
+            installer_kind: InstallerKind::Nsis,
+        };
+
+        let (resolved, was_reset) = resolve_effective_install_dir(
+            &TEST_SPEC,
+            r"C:\Resources\Applications\Steam",
+            r"C:\Installers\Steam",
+            false,
+        );
+        assert!(was_reset);
+        assert_eq!(resolved, r"C:\Installers\Steam");
+
+        let (kept, was_reset_custom) = resolve_effective_install_dir(
+            &TEST_SPEC,
+            r"C:\Custom\Steam",
+            r"C:\Installers\Steam",
+            true,
+        );
+        assert!(!was_reset_custom);
+        assert_eq!(kept, r"C:\Custom\Steam");
     }
 }

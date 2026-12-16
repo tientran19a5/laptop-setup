@@ -24,7 +24,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.0</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.1</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -259,6 +259,7 @@
   let searchQuery = '';
   const selectedIds = new Set();
   const autoCheckDecided = new Set();
+  const prevStatusById = new Map();
   const expandedIds = new Set();
   const focusedInputs = new Set();
   const userEditedInputs = new Set();
@@ -397,12 +398,14 @@
       send({ cmd: 'browse_dir', app_id: id });
     });
     document.getElementById('default-' + id).addEventListener('click', () => {
-      dirEl.value = '';
-      userEditedInputs.add(id);
+      const curApp = (latestState.apps || []).find((a) => a.app_id === id);
+      dirEl.value = (curApp && curApp.default_dir) || '';
+      userEditedInputs.delete(id);
+      send({ cmd: 'reset_dir', app_id: id });
       renderAll();
     });
     document.getElementById('reinstall-' + id).addEventListener('click', () => {
-      send({ cmd: 'install', app_id: id, custom_dir: dirEl.value });
+      send({ cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) });
     });
 
     return item;
@@ -450,8 +453,10 @@
   function gatherCustomDirs() {
     const map = {};
     (latestState.apps || []).forEach((a) => {
-      const el = document.getElementById('dir-' + a.app_id);
-      if (el) map[a.app_id] = el.value;
+      if (userEditedInputs.has(a.app_id)) {
+        const el = document.getElementById('dir-' + a.app_id);
+        if (el) map[a.app_id] = el.value;
+      }
     });
     return map;
   }
@@ -504,9 +509,19 @@
       else if (a.status_kind !== 'checking') missingCount++;
       if (a.status_kind === 'checking') anyScanning = true;
 
+      const prevStatus = prevStatusById.get(a.app_id);
       if (!autoCheckDecided.has(a.app_id) && a.status_kind !== 'checking') {
         autoCheckDecided.add(a.app_id);
         if (a.status_kind === 'not_installed') selectedIds.add(a.app_id);
+      } else if (prevStatus && prevStatus !== a.status_kind) {
+        if (prevStatus === 'installed' && a.status_kind === 'not_installed') {
+          selectedIds.add(a.app_id);
+        } else if (prevStatus !== 'installed' && a.status_kind === 'installed') {
+          selectedIds.delete(a.app_id);
+        }
+      }
+      if (a.status_kind !== 'checking') {
+        prevStatusById.set(a.app_id, a.status_kind);
       }
       if (a.status_kind === 'failed') expandedIds.add(a.app_id);
     }
@@ -655,7 +670,7 @@
           btn.disabled = isBusy;
           btn.textContent = a.status_kind === 'installing' ? T('installingBtn')
             : (a.status_kind === 'queued' ? T('waitingBtn') : T('install'));
-          btn.onclick = () => send({ cmd: 'install', app_id: id, custom_dir: dirEl.value });
+          btn.onclick = () => send({ cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) });
         }
         quickWrap.appendChild(btn);
       }
@@ -723,7 +738,7 @@
     for (const a of (latestState.apps || [])) {
       if (selectedIds.has(a.app_id) && a.status_kind !== 'installing' && a.status_kind !== 'queued') {
         const dirEl = document.getElementById('dir-' + a.app_id);
-        targets.push({ app_id: a.app_id, custom_dir: dirEl ? dirEl.value : (a.custom_dir || '') });
+        targets.push({ app_id: a.app_id, custom_dir: dirEl ? dirEl.value : (a.custom_dir || ''), user_edited: userEditedInputs.has(a.app_id) });
       }
     }
     if (targets.length > 0) send({ cmd: 'install_batch', targets });
@@ -794,12 +809,19 @@
     renderAll();
   };
 
+  window.__resetCustomDir = (appId, val) => {
+    const dirEl = document.getElementById('dir-' + appId);
+    if (dirEl) dirEl.value = val;
+    userEditedInputs.delete(appId);
+    renderAll();
+  };
+
   window.__applyBulkDirs = (dirMap) => {
     for (const [appId, val] of Object.entries(dirMap)) {
       const dirEl = document.getElementById('dir-' + appId);
       if (dirEl) {
         dirEl.value = val;
-        userEditedInputs.add(appId);
+        userEditedInputs.delete(appId);
       }
     }
     renderAll();

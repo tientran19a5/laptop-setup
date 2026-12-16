@@ -1,7 +1,8 @@
 use crate::catalog::{AppSpec, APPS, DEFAULT_BASE_DIR};
 use crate::detector::{normalize_selected_install_dir, DetectionStatus};
 use crate::installer::{
-    bootstrap_webview2, install_app_async, scan_all_async, EventBus, WorkerEvent,
+    bootstrap_webview2, install_app_async, scan_all_async, start_background_app_watcher,
+    trigger_silent_scan_async, EventBus, HintMap, WorkerEvent,
 };
 use crate::updater::{
     check_self_update_async, perform_self_update_async, start_background_update_watcher,
@@ -13,6 +14,7 @@ use crate::win32::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tao::{
     dpi::{LogicalSize, PhysicalPosition},
@@ -50,6 +52,8 @@ enum UserEvent {
 struct BatchInstallTarget {
     app_id: String,
     custom_dir: String,
+    #[serde(default)]
+    user_edited: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,10 +66,15 @@ enum IpcCommand {
     BrowseDir {
         app_id: String,
     },
+    ResetDir {
+        app_id: String,
+    },
     BrowseRootDir,
     Install {
         app_id: String,
         custom_dir: String,
+        #[serde(default)]
+        user_edited: bool,
     },
     InstallBatch {
         targets: Vec<BatchInstallTarget>,
@@ -92,6 +101,7 @@ struct AppCardPayload<'a> {
     description: &'a str,
     description_en: &'a str,
     folder_leaf_name: &'a str,
+    default_dir: &'a str,
     custom_dir: &'a str,
     status_kind: &'a str,
     version: Option<&'a str>,
@@ -123,6 +133,7 @@ struct AppItemState {
     spec: &'static AppSpec,
     default_dir: String,
     custom_dir: String,
+    user_customized_dir: bool,
     status: DetectionStatus,
 }
 
@@ -131,6 +142,7 @@ struct AppController {
     theme: String,
     base_dir: String,
     items: Vec<AppItemState>,
+    hints: HintMap,
     install_queue: VecDeque<(String, String)>,
     active_install: Option<String>,
     self_update: SelfUpdateState,
@@ -170,16 +182,18 @@ impl AppController {
                     spec,
                     default_dir: dir.clone(),
                     custom_dir: dir,
+                    user_customized_dir: false,
                     status: DetectionStatus::Checking,
                 }
             })
             .collect();
 
-        Self {
+        let ctrl = Self {
             lang: lang.to_string(),
             theme: theme.to_string(),
             base_dir,
             items,
+            hints: Arc::new(Mutex::new(HashMap::new())),
             install_queue: VecDeque::new(),
             active_install: None,
             self_update: SelfUpdateState::default(),
@@ -189,7 +203,41 @@ impl AppController {
             logs,
             log_seq: 1,
             bus,
+        };
+        ctrl.sync_hints();
+        ctrl
+    }
+
+    fn sync_hints(&self) {
+        if let Ok(mut guard) = self.hints.lock() {
+            for item in &self.items {
+                guard.insert(item.spec.id, item.custom_dir.clone());
+            }
         }
+    }
+
+    fn apply_detection_status(item: &mut AppItemState, status: DetectionStatus) -> bool {
+        let mut changed = item.status != status;
+        match &status {
+            DetectionStatus::Installed { install_dir, .. } => {
+                if !item.user_customized_dir {
+                    let cleaned = install_dir.trim_end_matches(['\\', '/']);
+                    if !cleaned.is_empty() && item.custom_dir != cleaned {
+                        item.custom_dir = cleaned.to_string();
+                        changed = true;
+                    }
+                }
+            }
+            DetectionStatus::NotInstalled
+                if !item.user_customized_dir && item.custom_dir != item.default_dir =>
+            {
+                item.custom_dir = item.default_dir.clone();
+                changed = true;
+            }
+            _ => {}
+        }
+        item.status = status;
+        changed
     }
 
     fn push_log(&mut self, msg: String) {
@@ -230,16 +278,20 @@ impl AppController {
         perform_self_update_async(self.bus.clone());
     }
 
-    fn enqueue_install(&mut self, app_id: &str, custom_dir: String) {
+    fn enqueue_install(&mut self, app_id: &str, custom_dir: String, user_edited: bool) {
         let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) else {
             return;
         };
         if item.status.is_busy() {
             return;
         }
+        if user_edited {
+            item.user_customized_dir = true;
+        }
         item.custom_dir = custom_dir.clone();
         item.status = DetectionStatus::Queued;
         self.install_queue.push_back((app_id.to_string(), custom_dir));
+        self.sync_hints();
         self.pump_install_queue();
     }
 
@@ -254,7 +306,13 @@ impl AppController {
                     step: crate::tr!("Đang chuẩn bị trình cài đặt...", "Preparing the installer..."),
                     percent: Some(1),
                 };
-                install_app_async(item.spec, next_dir, self.bus.clone());
+                install_app_async(
+                    item.spec,
+                    next_dir,
+                    item.default_dir.clone(),
+                    item.user_customized_dir,
+                    self.bus.clone(),
+                );
                 break;
             }
         }
@@ -265,31 +323,76 @@ impl AppController {
         if events.is_empty() {
             return false;
         }
+        let mut dirty = false;
+        let mut hints_dirty = false;
         for ev in events {
             match ev {
                 WorkerEvent::WingetStatus(ver) => {
-                    self.winget_version = ver;
-                    self.winget_checked = true;
+                    if !self.winget_checked || self.winget_version != ver {
+                        self.winget_version = ver;
+                        self.winget_checked = true;
+                        dirty = true;
+                    }
                 }
                 WorkerEvent::StatusUpdated { app_id, status } => {
                     if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) {
-                        if let DetectionStatus::Installed { ref install_dir, .. } = status {
-                            if item.custom_dir == item.default_dir {
-                                let cleaned = install_dir.trim_end_matches(['\\', '/']);
-                                if !cleaned.is_empty() {
-                                    item.custom_dir = cleaned.to_string();
+                        if Self::apply_detection_status(item, status) {
+                            dirty = true;
+                            hints_dirty = true;
+                        }
+                    }
+                }
+                WorkerEvent::SilentScanCompleted(results) => {
+                    let mut transition_logs = Vec::new();
+                    for (app_id, status) in results {
+                        if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) {
+                            if item.status.is_busy()
+                                || matches!(item.status, DetectionStatus::Checking)
+                            {
+                                continue;
+                            }
+                            let was_installed = item.status.is_installed();
+                            let now_installed = status.is_installed();
+                            if Self::apply_detection_status(item, status) {
+                                dirty = true;
+                                hints_dirty = true;
+                                if was_installed && !now_installed {
+                                    transition_logs.push(crate::tr!(
+                                        "○ Phát hiện {} đã được gỡ cài đặt.",
+                                        "○ Detected {} was uninstalled.",
+                                        item.spec.name
+                                    ));
+                                } else if !was_installed && now_installed {
+                                    transition_logs.push(crate::tr!(
+                                        "✔ Phát hiện {} vừa được cài đặt.",
+                                        "✔ Detected {} was installed.",
+                                        item.spec.name
+                                    ));
                                 }
                             }
                         }
-                        item.status = status;
+                    }
+                    for line in transition_logs {
+                        self.push_log(line);
+                    }
+                }
+                WorkerEvent::CustomDirReset { app_id, dir } => {
+                    if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) {
+                        item.custom_dir = dir;
+                        item.user_customized_dir = false;
+                        dirty = true;
+                        hints_dirty = true;
                     }
                 }
                 WorkerEvent::Log(line) => {
                     self.push_log(line);
+                    dirty = true;
                 }
                 WorkerEvent::InstallFinished { app_id, status } => {
                     if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) {
-                        item.status = status;
+                        Self::apply_detection_status(item, status);
+                        dirty = true;
+                        hints_dirty = true;
                     }
                     if self.active_install.as_deref() == Some(app_id.as_str()) {
                         self.active_install = None;
@@ -300,17 +403,23 @@ impl AppController {
                     self.self_update.available = true;
                     self.self_update.remote_version = Some(remote_version);
                     self.self_update.error = None;
+                    dirty = true;
                 }
                 WorkerEvent::SelfUpdateFailed(err) => {
                     self.self_update.updating = false;
                     self.self_update.error = Some(err);
+                    dirty = true;
                 }
                 WorkerEvent::SelfUpdateRelaunching => {
                     self.should_exit = true;
+                    dirty = true;
                 }
             }
         }
-        true
+        if hints_dirty {
+            self.sync_hints();
+        }
+        dirty
     }
 
     fn to_json(&self) -> String {
@@ -361,6 +470,7 @@ impl AppController {
                 description: item.spec.description,
                 description_en: item.spec.description_en,
                 folder_leaf_name: item.spec.folder_leaf_name,
+                default_dir: &item.default_dir,
                 custom_dir: &item.custom_dir,
                 status_kind,
                 version,
@@ -537,6 +647,7 @@ pub fn run_gui() {
         match event {
             Event::NewEvents(StartCause::Init) => {
                 start_background_update_watcher(controller.bus.clone());
+                start_background_app_watcher(Arc::clone(&controller.hints), controller.bus.clone());
                 controller.trigger_scan_all();
             }
             Event::WindowEvent {
@@ -546,6 +657,7 @@ pub fn run_gui() {
                 if !controller.self_update.updating && !controller.self_update.available {
                     check_self_update_async(controller.bus.clone(), false);
                 }
+                trigger_silent_scan_async(Arc::clone(&controller.hints), controller.bus.clone());
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
@@ -588,8 +700,10 @@ pub fn run_gui() {
                             for item in &mut controller.items {
                                 if let Some(dir) = custom_dirs.get(item.spec.id) {
                                     item.custom_dir = dir.clone();
+                                    item.user_customized_dir = dir != &item.default_dir;
                                 }
                             }
+                            controller.sync_hints();
                             controller.trigger_scan_all();
                             let json = controller.to_json();
                             let _ =
@@ -612,7 +726,9 @@ pub fn run_gui() {
                                         .find(|i| i.spec.id == app_id)
                                     {
                                         item.custom_dir = normalized.clone();
+                                        item.user_customized_dir = true;
                                     }
+                                    controller.sync_hints();
                                     controller.push_log(crate::tr!(
                                         "ℹ [{}] Đã chọn thư mục đích: {}",
                                         "ℹ [{}] Target folder selected: {}",
@@ -634,6 +750,30 @@ pub fn run_gui() {
                                     ));
                                 }
                             }
+                        }
+                        IpcCommand::ResetDir { app_id } => {
+                            if let Some(item) = controller
+                                .items
+                                .iter_mut()
+                                .find(|i| i.spec.id == app_id)
+                            {
+                                item.custom_dir = item.default_dir.clone();
+                                item.user_customized_dir = false;
+                                let reset_dir = item.custom_dir.clone();
+                                if let (Ok(id_j), Ok(dir_j)) = (
+                                    serde_json::to_string(&app_id),
+                                    serde_json::to_string(&reset_dir),
+                                ) {
+                                    let _ = webview.evaluate_script(&format!(
+                                        "window.__resetCustomDir({}, {});",
+                                        id_j, dir_j
+                                    ));
+                                }
+                            }
+                            controller.sync_hints();
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
                         IpcCommand::BrowseRootDir => {
                             if let Some(picked) = browse_for_folder(
@@ -658,9 +798,11 @@ pub fn run_gui() {
                                         item.default_dir = full.clone();
                                         if !item.status.is_busy() {
                                             item.custom_dir = full.clone();
+                                            item.user_customized_dir = false;
                                             updates.insert(item.spec.id.to_string(), full);
                                         }
                                     }
+                                    controller.sync_hints();
                                     controller.push_log(crate::tr!(
                                         "ℹ Đã đặt thư mục gốc chung: {}\\<Tên ứng dụng>",
                                         "ℹ Base folder set to: {}\\<App name>",
@@ -680,8 +822,12 @@ pub fn run_gui() {
                                 }
                             }
                         }
-                        IpcCommand::Install { app_id, custom_dir } => {
-                            controller.enqueue_install(&app_id, custom_dir);
+                        IpcCommand::Install {
+                            app_id,
+                            custom_dir,
+                            user_edited,
+                        } => {
+                            controller.enqueue_install(&app_id, custom_dir, user_edited);
                             let json = controller.to_json();
                             let _ =
                                 webview.evaluate_script(&format!("window.__applyState({});", json));
@@ -695,7 +841,11 @@ pub fn run_gui() {
                                     count
                                 ));
                                 for t in targets {
-                                    controller.enqueue_install(&t.app_id, t.custom_dir);
+                                    controller.enqueue_install(
+                                        &t.app_id,
+                                        t.custom_dir,
+                                        t.user_edited,
+                                    );
                                 }
                                 let json = controller.to_json();
                                 let _ = webview
@@ -804,5 +954,77 @@ mod tests {
         assert_eq!(ctrl.items[1].custom_dir, r"D:\Apps\Anki");
         let json = ctrl.to_json();
         assert!(json.contains("\"base_dir\":\"D:\\\\Apps\""));
+    }
+
+    #[test]
+    fn test_uninstall_transition_resets_auto_filled_custom_dir_to_base_dir() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus.clone(), "en", "dark", None);
+        let steam_idx = ctrl
+            .items
+            .iter()
+            .position(|i| i.spec.id == "steam")
+            .expect("steam in catalog");
+        assert_eq!(ctrl.items[steam_idx].default_dir, r"C:\Installers\Steam");
+
+        // Auto-detected existing Steam in an old folder
+        bus.push(WorkerEvent::StatusUpdated {
+            app_id: "steam".to_string(),
+            status: DetectionStatus::Installed {
+                version: "11.0".to_string(),
+                install_dir: r"C:\Resources\Applications\Steam".to_string(),
+                exe_path: r"C:\Resources\Applications\Steam\steam.exe".to_string(),
+                method: "Windows Registry".to_string(),
+            },
+        });
+        assert!(ctrl.drain_worker_events());
+        assert_eq!(
+            ctrl.items[steam_idx].custom_dir,
+            r"C:\Resources\Applications\Steam"
+        );
+        assert!(!ctrl.items[steam_idx].user_customized_dir);
+
+        // Silent watcher sees Steam was uninstalled -> custom_dir resets to default_dir
+        bus.push(WorkerEvent::SilentScanCompleted(vec![(
+            "steam",
+            DetectionStatus::NotInstalled,
+        )]));
+        assert!(ctrl.drain_worker_events());
+        assert_eq!(ctrl.items[steam_idx].custom_dir, r"C:\Installers\Steam");
+
+        // Repeating the identical SilentScanCompleted emits zero UI updates
+        bus.push(WorkerEvent::SilentScanCompleted(vec![(
+            "steam",
+            DetectionStatus::NotInstalled,
+        )]));
+        assert!(!ctrl.drain_worker_events());
+    }
+
+    #[test]
+    fn test_user_customized_dir_preserved_across_uninstall_transition() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus.clone(), "en", "dark", None);
+        let steam_idx = ctrl
+            .items
+            .iter()
+            .position(|i| i.spec.id == "steam")
+            .expect("steam in catalog");
+
+        ctrl.items[steam_idx].custom_dir = r"D:\Games\Steam".to_string();
+        ctrl.items[steam_idx].user_customized_dir = true;
+        ctrl.items[steam_idx].status = DetectionStatus::Installed {
+            version: "11.0".to_string(),
+            install_dir: r"D:\Games\Steam".to_string(),
+            exe_path: r"D:\Games\Steam\steam.exe".to_string(),
+            method: "Windows Registry".to_string(),
+        };
+
+        bus.push(WorkerEvent::SilentScanCompleted(vec![(
+            "steam",
+            DetectionStatus::NotInstalled,
+        )]));
+        assert!(ctrl.drain_worker_events());
+        assert_eq!(ctrl.items[steam_idx].custom_dir, r"D:\Games\Steam");
+        assert!(ctrl.items[steam_idx].user_customized_dir);
     }
 }
