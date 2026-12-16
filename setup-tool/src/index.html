@@ -24,19 +24,11 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.9</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.10</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="btn-install-self" class="btn btn-outline" type="button" style="display:none">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
-          <span data-i18n="installSelfBtn"></span>
-        </button>
         <button id="btn-self-update" class="btn btn-cobalt update-pill" type="button" style="display:none"></button>
         <div class="seg" role="group" aria-label="Language">
           <button class="seg-btn" id="lang-en" data-lang="en" type="button">EN</button>
@@ -117,9 +109,12 @@
             <div class="setting-name" data-i18n="setWinget"></div>
             <div class="setting-desc" data-i18n="setWingetDesc"></div>
           </div>
-          <div id="winget-chip" class="chip">
-            <span class="chip-dot"></span>
-            <span id="winget-text"></span>
+          <div style="display:inline-flex;align-items:center;gap:8px;">
+            <div id="winget-chip" class="chip">
+              <span class="chip-dot"></span>
+              <span id="winget-text"></span>
+            </div>
+            <button id="btn-install-winget" class="btn btn-outline btn-sm" type="button" style="display:none" data-i18n="installWingetBtn"></button>
           </div>
         </div>
         <div class="setting-row">
@@ -232,10 +227,11 @@
       setAutoStartDesc: 'Tự động mở ngầm dưới khay hệ thống khi bật máy tính',
       installSelfBtn: 'Cài lên máy',
       setSelfInstall: 'Ứng dụng Desktop & Start Menu',
-      setSelfInstallDesc: 'Cài Laptop Setup vào máy kèm icon trên Desktop & Start Menu để mở như phần mềm bình thường',
+      setSelfInstallDesc: 'Cài Laptop Setup lên máy (Desktop, Start Menu) và tự cài sẵn Winget nếu máy chưa có',
       setSelfInstallDoneDesc: 'Đã cài lên máy (có shortcut trên Desktop, Start Menu và Windows Apps)',
       installSelfAction: 'Cài lên máy',
       reinstallSelfAction: 'Tạo lại shortcut',
+      installWingetBtn: 'Cài Winget',
       searchPh: 'Tìm ứng dụng, ID hoặc nhóm...',
       tabAll: 'Tất cả ({n})', tabMissing: 'Chưa cài ({n})', tabInstalled: 'Đã cài ({n})',
       rootDir: 'Đổi thư mục...',
@@ -317,10 +313,11 @@
       setAutoStartDesc: 'Launch silently in the system tray when Windows starts',
       installSelfBtn: 'Install app',
       setSelfInstall: 'Desktop & Start Menu app',
-      setSelfInstallDesc: 'Install Laptop Setup with Desktop & Start Menu shortcuts',
+      setSelfInstallDesc: 'Install Laptop Setup (Desktop & Start Menu) and auto-install Winget if missing',
       setSelfInstallDoneDesc: 'Installed on this PC (Desktop, Start Menu, and Windows Apps)',
       installSelfAction: 'Install to PC',
       reinstallSelfAction: 'Refresh shortcuts',
+      installWingetBtn: 'Install Winget',
       searchPh: 'Search apps, IDs or categories...',
       tabAll: 'All ({n})', tabMissing: 'Missing ({n})', tabInstalled: 'Installed ({n})',
       rootDir: 'Change...',
@@ -829,8 +826,6 @@
     if (autoStartEl) autoStartEl.checked = !!s.auto_start;
 
     const selfInstalled = !!s.self_installed;
-    const topInstallSelfBtn = document.getElementById('btn-install-self');
-    if (topInstallSelfBtn) topInstallSelfBtn.style.display = selfInstalled ? 'none' : 'inline-flex';
     const settingsSelfDesc = document.getElementById('settings-self-desc');
     if (settingsSelfDesc) settingsSelfDesc.textContent = selfInstalled ? T('setSelfInstallDoneDesc') : T('setSelfInstallDesc');
     const settingsSelfPath = document.getElementById('settings-self-path');
@@ -858,15 +853,19 @@
 
     const wgChip = document.getElementById('winget-chip');
     const wgText = document.getElementById('winget-text');
+    const wgInstallBtn = document.getElementById('btn-install-winget');
     if (!s.winget_checked) {
       wgChip.className = 'chip';
       wgText.textContent = T('wingetChecking');
+      if (wgInstallBtn) wgInstallBtn.style.display = 'none';
     } else if (s.winget_version) {
       wgChip.className = 'chip ready';
       wgText.textContent = 'Winget ' + s.winget_version;
+      if (wgInstallBtn) wgInstallBtn.style.display = 'none';
     } else {
       wgChip.className = 'chip warn';
       wgText.textContent = T('wingetDirect');
+      if (wgInstallBtn) wgInstallBtn.style.display = 'inline-flex';
     }
 
     const savedSeq = s.git_config_saved_seq || 0;
@@ -1425,8 +1424,8 @@
 
   // ---------------------------------------------------------------- events
   document.getElementById('btn-self-update').addEventListener('click', () => send({ cmd: 'self_update' }));
-  document.getElementById('btn-install-self').addEventListener('click', () => send({ cmd: 'install_self' }));
   document.getElementById('btn-settings-install-self').addEventListener('click', () => send({ cmd: 'install_self' }));
+  document.getElementById('btn-install-winget').addEventListener('click', () => send({ cmd: 'install_winget' }));
 
   const settingsModal = document.getElementById('settings-modal');
   const setSettingsOpen = (open) => settingsModal.classList.toggle('open', open);

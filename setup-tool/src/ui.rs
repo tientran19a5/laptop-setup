@@ -141,6 +141,7 @@ enum IpcCommand {
     },
     SelfUpdate,
     InstallSelf,
+    InstallWinget,
     SetPrefs {
         lang: Option<String>,
         theme: Option<String>,
@@ -239,6 +240,7 @@ struct AppController {
     should_exit: bool,
     winget_checked: bool,
     winget_version: Option<String>,
+    winget_auto_attempted: bool,
     git_live: GitIdentity,
     git_draft_name: String,
     git_draft_email: String,
@@ -308,6 +310,7 @@ impl AppController {
             should_exit: false,
             winget_checked: false,
             winget_version: None,
+            winget_auto_attempted: false,
             git_live: GitIdentity::default(),
             git_draft_name: String::new(),
             git_draft_email: String::new(),
@@ -578,6 +581,12 @@ impl AppController {
         for ev in events {
             match ev {
                 WorkerEvent::WingetStatus(ver) => {
+                    if ver.is_some() {
+                        self.winget_auto_attempted = true;
+                    } else if !self.winget_auto_attempted {
+                        self.winget_auto_attempted = true;
+                        crate::installer::ensure_winget_installed_async(self.bus.clone());
+                    }
                     if !self.winget_checked || self.winget_version != ver {
                         self.winget_version = ver;
                         self.winget_checked = true;
@@ -1047,7 +1056,15 @@ pub fn run_gui(start_in_tray: bool) {
     let bus = EventBus::with_waker(move || {
         let _ = wake_proxy.send_event(UserEvent::WorkerWake);
     });
-    let mut controller = AppController::new(APPS, bus, lang, theme, prefs.base_dir.as_deref());
+    let current_exe_dir = crate::self_install::capture_launch_dir_if_external();
+    let effective_base_dir = crate::i18n::resolve_base_dir(&prefs, current_exe_dir.as_deref());
+    let mut controller = AppController::new(
+        APPS,
+        bus,
+        lang,
+        theme,
+        effective_base_dir.as_deref(),
+    );
     controller.set_initial_git_draft(
         prefs.git_user_name.as_deref(),
         prefs.git_user_email.as_deref(),
@@ -1730,6 +1747,11 @@ pub fn run_gui(start_in_tray: bool) {
                                         "✔ Installed Laptop Setup to PC (Desktop & Start Menu): {}",
                                         exe.display()
                                     ));
+                                    if controller.winget_version.is_none() {
+                                        crate::installer::ensure_winget_installed_async(
+                                            controller.bus.clone(),
+                                        );
+                                    }
                                 }
                                 Err(err) => {
                                     controller.push_log(format!("✖ [Laptop Setup] {}", err));
@@ -1738,6 +1760,13 @@ pub fn run_gui(start_in_tray: bool) {
                             let json = controller.to_json();
                             let _ =
                                 webview.evaluate_script(&format!("window.__applyState({});", json));
+                        }
+                        IpcCommand::InstallWinget => {
+                            if controller.winget_version.is_none() {
+                                crate::installer::ensure_winget_installed_async(
+                                    controller.bus.clone(),
+                                );
+                            }
                         }
                         IpcCommand::CopyLogs => {
                             let all_logs: Vec<&str> =

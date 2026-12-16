@@ -44,6 +44,8 @@ pub struct Prefs {
     pub pinned_apps: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minimize_to_tray: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_dir: Option<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -105,6 +107,26 @@ pub fn resolve_minimize_to_tray(prefs: &Prefs) -> bool {
     prefs.minimize_to_tray.unwrap_or(true)
 }
 
+/// Resolves the effective base install folder:
+/// 1. Explicit user-chosen folder in Settings (`prefs.base_dir`)
+/// 2. Directory where `laptop-setup.exe` was launched/downloaded (`prefs.launch_dir` or current exe dir)
+/// 3. Fallback `DEFAULT_BASE_DIR` (`C:\Installers`)
+pub fn resolve_base_dir(prefs: &Prefs, current_exe_dir: Option<&str>) -> Option<String> {
+    for candidate in [
+        prefs.base_dir.as_deref(),
+        prefs.launch_dir.as_deref(),
+        current_exe_dir,
+    ] {
+        if let Some(clean) = candidate
+            .map(|s| s.trim().trim_matches('"').trim_end_matches(['\\', '/']))
+            .filter(|s| !s.is_empty())
+        {
+            return Some(clean.to_string());
+        }
+    }
+    None
+}
+
 /// Human-readable label for a detection method key (`registry` / `msix` / `directory` / `path`).
 pub fn method_label(key: &str) -> String {
     match key {
@@ -163,11 +185,35 @@ mod tests {
             terminal_line_height: Some("1.35".into()),
             pinned_apps: vec!["vscode".into(), "terminal".into()],
             minimize_to_tray: Some(false),
+            launch_dir: Some(r"D:\Downloads".into()),
         };
         let json = serde_json::to_string(&populated).unwrap();
         let back: Prefs = serde_json::from_str(&json).unwrap();
         assert_eq!(back.git_user_name.as_deref(), Some("Trần Tiến"));
         assert_eq!(back.git_user_email.as_deref(), Some("tien@example.com"));
         assert_eq!(back.pinned_apps, vec!["vscode", "terminal"]);
+        assert_eq!(back.launch_dir.as_deref(), Some(r"D:\Downloads"));
+    }
+
+    #[test]
+    fn test_resolve_base_dir_priority() {
+        let mut p = Prefs::default();
+        assert_eq!(resolve_base_dir(&p, None), None);
+        assert_eq!(
+            resolve_base_dir(&p, Some(r"D:\Apps\")),
+            Some(r"D:\Apps".to_string())
+        );
+
+        p.launch_dir = Some(r"E:\Downloads".to_string());
+        assert_eq!(
+            resolve_base_dir(&p, Some(r"D:\Apps")),
+            Some(r"E:\Downloads".to_string())
+        );
+
+        p.base_dir = Some(r"C:\Custom".to_string());
+        assert_eq!(
+            resolve_base_dir(&p, Some(r"D:\Apps")),
+            Some(r"C:\Custom".to_string())
+        );
     }
 }

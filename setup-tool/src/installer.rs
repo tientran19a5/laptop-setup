@@ -268,6 +268,7 @@ pub type HintMap = Arc<Mutex<HashMap<&'static str, String>>>;
 static MANUAL_OR_INSTALL_BUSY: AtomicUsize = AtomicUsize::new(0);
 static SILENT_SCAN_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static APP_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
+static WINGET_INSTALL_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 struct BusyGuard;
 
@@ -1289,6 +1290,114 @@ pub fn bootstrap_webview2() -> bool {
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+struct WingetInstallGuard;
+
+impl Drop for WingetInstallGuard {
+    fn drop(&mut self) {
+        WINGET_INSTALL_IN_FLIGHT.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Checks if Winget (`Microsoft.DesktopAppInstaller`) is present; if missing, downloads
+/// the official `.msixbundle` from GitHub / `aka.ms/getwinget` and installs it silently.
+pub fn ensure_winget_installed_async(bus: EventBus) {
+    if WINGET_INSTALL_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    std::thread::spawn(move || {
+        let _guard = WingetInstallGuard;
+        if let Some(ver) = check_winget_version() {
+            bus.push(WorkerEvent::WingetStatus(Some(ver)));
+            return;
+        }
+
+        bus.push(WorkerEvent::Log(crate::tr!(
+            "▶ Máy chưa có Winget, đang tự động tải & cài đặt Winget chính chủ...",
+            "▶ Winget is not installed; downloading & installing official Winget..."
+        )));
+
+        let mut urls = Vec::new();
+        if let Some(latest) = resolve_github_latest_url(
+            "https://api.github.com/repos/microsoft/winget-cli/releases/latest",
+            "microsoft.desktopappinstaller_",
+            ".msixbundle",
+        ) {
+            urls.push(latest);
+        }
+        urls.push("https://aka.ms/getwinget".to_string());
+
+        let staging_dir = TempDirGuard(TempDirGuard::create("laptop-setup-winget"));
+        let temp_path = staging_dir.0.join("Microsoft.DesktopAppInstaller.msixbundle");
+        let temp_str = temp_path.to_string_lossy().to_string();
+
+        let mut downloaded = false;
+        for url in &urls {
+            let _ = fs::remove_file(&temp_path);
+            let ok = Command::new("curl.exe")
+                .args([
+                    "-L",
+                    "--fail",
+                    "--silent",
+                    "--proto",
+                    "=https",
+                    "--tlsv1.2",
+                    "--connect-timeout",
+                    "15",
+                    "-H",
+                    "User-Agent: laptop-setup",
+                    "-o",
+                    &temp_str,
+                    url,
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok && is_valid_installer_file(&temp_path) {
+                downloaded = true;
+                break;
+            }
+        }
+
+        if downloaded {
+            let ps_cmd = format!(
+                "Add-AppxPackage -Path '{}'",
+                temp_str.replace('\'', "''")
+            );
+            let _ = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    &ps_cmd,
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+
+        let ver = check_winget_version();
+        if let Some(ref v) = ver {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "✔ Đã cài đặt sẵn Winget {}!",
+                "✔ Winget {} installed!",
+                v
+            )));
+        } else {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "⚠ Chưa thể tự cài Winget (tool vẫn cài phần mềm bình thường qua Tải trực tiếp).",
+                "⚠ Could not auto-install Winget (apps will still install via Direct download)."
+            )));
+        }
+        bus.push(WorkerEvent::WingetStatus(ver));
+    });
 }
 
 pub fn is_valid_installer_header(filename: &str, len: u64, head: &[u8]) -> bool {

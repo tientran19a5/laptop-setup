@@ -82,6 +82,11 @@ fn main() {
         return;
     }
 
+    let portable = std::env::args().any(|a| a == "--portable");
+    if !portable && self_install::auto_install_and_relaunch() {
+        return;
+    }
+
     let start_in_tray = std::env::args().any(|a| a == "--tray");
     let is_restarted = std::env::args().any(|a| a == "--restarted");
     let _single_instance = match tray::acquire_single_instance(is_restarted) {

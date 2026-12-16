@@ -285,6 +285,67 @@ pub fn install_to_pc() -> Result<PathBuf, String> {
     Ok(target_exe)
 }
 
+pub fn capture_launch_dir_if_external() -> Option<String> {
+    if is_running_from_installed() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let parent = exe.parent()?;
+    let dir = parent.to_string_lossy().trim().to_string();
+    if dir.is_empty() {
+        return None;
+    }
+    let temp = std::env::temp_dir()
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    if !temp.is_empty() && dir.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(&temp) {
+        return None;
+    }
+    Some(dir)
+}
+
+/// When launched from outside `%LOCALAPPDATA%\Programs\Laptop Setup\Laptop Setup.exe`
+/// (e.g. straight from `Downloads`), silently installs itself, creates Desktop & Start Menu
+/// shortcuts, registers Windows Uninstall metadata, spawns the installed `Laptop Setup.exe`,
+/// and returns `true` so the launcher process can exit immediately.
+pub fn auto_install_and_relaunch() -> bool {
+    if is_running_from_installed() {
+        return false;
+    }
+
+    if let Some(dir) = capture_launch_dir_if_external() {
+        let mut prefs = crate::i18n::load_prefs();
+        prefs.launch_dir = Some(dir);
+        crate::i18n::save_prefs(&prefs);
+    }
+
+    // If an older installed instance is running in the tray, ask it to close so the exe can be updated.
+    crate::tray::request_existing_exit();
+    let mut installed_exe = None;
+    for attempt in 0..8 {
+        match install_to_pc() {
+            Ok(exe) => {
+                installed_exe = Some(exe);
+                break;
+            }
+            Err(_) if attempt + 1 < 8 => {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+            Err(_) => return false,
+        }
+    }
+
+    let Some(exe) = installed_exe else {
+        return false;
+    };
+
+    Command::new(&exe)
+        .arg("--restarted")
+        .spawn()
+        .is_ok()
+}
+
 pub fn run_uninstall_interactive() {
     let title = to_wide("Laptop Setup");
     let body = to_wide(&crate::tr!(
