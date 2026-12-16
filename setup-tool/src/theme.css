@@ -2,7 +2,9 @@
   --bg-canvas: #09090b;
   --bg-surface: #111114;
   --bg-elevated: #18181b;
-  --bg-hover: #16161a;
+  --bg-hover: #18181d;
+  --bg-expanded: #131c19;
+  --bg-expanded-hover: #182621;
   --bg-inset: #0c0c0f;
   --border: #27272a;
   --border-subtle: #1f1f23;
@@ -52,7 +54,9 @@
   --bg-canvas: #fafafa;
   --bg-surface: #ffffff;
   --bg-elevated: #f4f4f5;
-  --bg-hover: #f8fafc;
+  --bg-hover: #f3f5f8;
+  --bg-expanded: #edf7f3;
+  --bg-expanded-hover: #e1f1eb;
   --bg-inset: #f4f4f5;
   --border: #e4e4e7;
   --border-subtle: #ececef;
@@ -582,8 +586,10 @@ html, body {
 
 /* Individual App Row + Drawer */
 .row-item {
+  position: relative;
   border-bottom: 1px solid var(--border);
   background: var(--bg-surface);
+  transition: background-color 120ms ease;
 }
 
 .row-item:last-child {
@@ -591,7 +597,20 @@ html, body {
 }
 
 .row-item.expanded {
-  box-shadow: inset 3px 0 0 var(--cobalt-bright);
+  background: var(--bg-expanded);
+  border-bottom-color: var(--emerald-border);
+}
+
+.row-item.expanded::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--cobalt-bright);
+  pointer-events: none;
+  z-index: 2;
 }
 
 .row-summary {
@@ -614,7 +633,7 @@ html, body {
 }
 
 .row-item.expanded .row-summary:hover {
-  background: var(--bg-hover);
+  background: var(--bg-expanded-hover);
 }
 
 /* Custom Checkbox */
@@ -844,6 +863,7 @@ html, body {
 
 .row-item.expanded .row-drawer {
   display: flex;
+  border-color: var(--emerald-border);
 }
 
 .drawer-desc-row {
@@ -1350,4 +1370,41 @@ html, body {
   font-size: 11.5px;
   color: var(--err-banner-fg);
   user-select: text;
+}
+
+.msix-note {
+  flex: 1;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.term-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.term-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+}
+
+.term-badge.ok {
+  color: var(--ok-fg);
+  background: var(--emerald-bg);
+  border-color: var(--emerald-border);
+}
+
+.term-badge.warn {
+  color: var(--warn-fg);
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
 }

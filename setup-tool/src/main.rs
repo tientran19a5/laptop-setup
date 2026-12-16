@@ -4,6 +4,7 @@ mod catalog;
 mod detector;
 mod i18n;
 mod installer;
+mod terminal_setup;
 mod ui;
 mod updater;
 mod win32;

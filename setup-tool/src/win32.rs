@@ -135,6 +135,25 @@ extern "system" {
         lpcbData: *mut DWORD,
     ) -> i32;
     pub fn RegDeleteValueW(hKey: HKEY, lpValueName: *const u16) -> i32;
+    pub fn RegCreateKeyExW(
+        hKey: HKEY,
+        lpSubKey: *const u16,
+        Reserved: DWORD,
+        lpClass: *const u16,
+        dwOptions: DWORD,
+        samDesired: DWORD,
+        lpSecurityAttributes: *const c_void,
+        phkResult: *mut HKEY,
+        lpdwDisposition: *mut DWORD,
+    ) -> i32;
+    pub fn RegSetValueExW(
+        hKey: HKEY,
+        lpValueName: *const u16,
+        Reserved: DWORD,
+        dwType: DWORD,
+        lpData: *const u8,
+        cbData: DWORD,
+    ) -> i32;
     pub fn RegCloseKey(hKey: HKEY) -> i32;
 }
 
@@ -150,6 +169,12 @@ extern "system" {
         lpCaption: *const u16,
         uType: UINT,
     ) -> i32;
+    pub fn SendNotifyMessageW(hWnd: HWND, Msg: UINT, wParam: usize, lParam: isize) -> BOOL;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    pub fn AddFontResourceW(lpFileName: *const u16) -> i32;
 }
 
 #[link(name = "ole32")]
@@ -447,6 +472,150 @@ pub fn enumerate_uninstall_entries() -> Vec<UninstallEntry> {
     }
 
     entries
+}
+
+#[derive(Debug, Clone)]
+pub struct AppxPackageEntry {
+    pub full_name: String,
+    pub version: String,
+    pub root_folder: String,
+}
+
+/// Parses version from an AppX `PackageFullName` (e.g. `Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe` -> `7.7.1`).
+pub fn parse_appx_version_from_full_name(full_name: &str) -> Option<String> {
+    let mut parts = full_name.split('_');
+    let _pkg_name = parts.next()?;
+    let raw_ver = parts.next()?.trim();
+    if raw_ver.is_empty() || !raw_ver.chars().next()?.is_ascii_digit() {
+        return None;
+    }
+    let segs: Vec<&str> = raw_ver.split('.').collect();
+    if segs.len() == 4 && segs[3] == "0" {
+        Some(segs[..3].join("."))
+    } else {
+        Some(raw_ver.to_string())
+    }
+}
+
+/// Enumerates installed MSIX/AppX packages registered for the current user.
+pub fn enumerate_appx_packages() -> Vec<AppxPackageEntry> {
+    let subkey_w = to_wide(
+        r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
+    );
+    let val_root = to_wide("PackageRootFolder");
+
+    let mut parent_hkey: HKEY = 0;
+    let open_res = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey_w.as_ptr(),
+            0,
+            KEY_READ,
+            &mut parent_hkey,
+        )
+    };
+    if open_res != 0 {
+        return Vec::new();
+    }
+
+    let mut entries = Vec::new();
+    let mut name_buf = [0u16; 256];
+    let mut index: DWORD = 0;
+    loop {
+        let mut name_len: DWORD = name_buf.len() as DWORD;
+        let enum_res = unsafe {
+            RegEnumKeyExW(
+                parent_hkey,
+                index,
+                name_buf.as_mut_ptr(),
+                &mut name_len,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        if enum_res == 259 {
+            break;
+        }
+        index += 1;
+        if enum_res != 0 {
+            continue;
+        }
+
+        let full_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        let mut sub_hkey: HKEY = 0;
+        if unsafe { RegOpenKeyExW(parent_hkey, name_buf.as_ptr(), 0, KEY_READ, &mut sub_hkey) }
+            != 0
+        {
+            continue;
+        }
+        if let Some(root_folder) = reg_query_string_handle(sub_hkey, &val_root) {
+            let version = parse_appx_version_from_full_name(&full_name).unwrap_or_default();
+            entries.push(AppxPackageEntry {
+                full_name,
+                version,
+                root_folder,
+            });
+        }
+        unsafe {
+            RegCloseKey(sub_hkey);
+        }
+    }
+    unsafe {
+        RegCloseKey(parent_hkey);
+    }
+    entries
+}
+
+/// Registers a per-user font in `HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts` and loads it into GDI.
+pub fn register_user_font(display_name: &str, font_file_path: &str) -> bool {
+    let subkey_w = to_wide(r"Software\Microsoft\Windows NT\CurrentVersion\Fonts");
+    let mut hkey: HKEY = 0;
+    let mut disp: DWORD = 0;
+    let status = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            subkey_w.as_ptr(),
+            0,
+            null(),
+            0,
+            KEY_SET_VALUE,
+            null(),
+            &mut hkey,
+            &mut disp,
+        )
+    };
+    if status != 0 {
+        return false;
+    }
+
+    let name_w = to_wide(display_name);
+    let data_w = to_wide(font_file_path);
+    let data_bytes = (data_w.len() * std::mem::size_of::<u16>()) as DWORD;
+    let set_res = unsafe {
+        RegSetValueExW(
+            hkey,
+            name_w.as_ptr(),
+            0,
+            REG_SZ,
+            data_w.as_ptr() as *const u8,
+            data_bytes,
+        )
+    };
+    unsafe {
+        RegCloseKey(hkey);
+        AddFontResourceW(data_w.as_ptr());
+    }
+    set_res == 0
+}
+
+pub fn broadcast_font_change() {
+    const HWND_BROADCAST: HWND = 0xFFFFusize as HWND;
+    const WM_FONTCHANGE: UINT = 0x001D;
+    unsafe {
+        SendNotifyMessageW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0);
+    }
 }
 
 unsafe fn com_vtable_slot<T: Copy>(obj: *mut c_void, slot: usize) -> T {
@@ -771,6 +940,24 @@ mod tests {
         assert_eq!(
             expand_env_vars(r"%UNSET_XYZ_VAR_999%\Apps"),
             r"%UNSET_XYZ_VAR_999%\Apps"
+        );
+    }
+
+    #[test]
+    fn test_parse_appx_version_from_full_name() {
+        assert_eq!(
+            parse_appx_version_from_full_name("Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe"),
+            Some("7.7.1".to_string())
+        );
+        assert_eq!(
+            parse_appx_version_from_full_name(
+                "Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe"
+            ),
+            Some("1.25.3131".to_string())
+        );
+        assert_eq!(
+            parse_appx_version_from_full_name("Microsoft.PowerShell_neutral_~_8wekyb3d8bbwe"),
+            None
         );
     }
 }

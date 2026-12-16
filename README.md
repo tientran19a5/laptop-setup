@@ -29,6 +29,9 @@ Download and run directly on Windows 10/11. No external runtime or installer req
 | **Visual Studio Code** | `Microsoft.VisualStudioCode` | Inno Setup (`.exe`) | Custom `/DIR`, `PATH` registration, `Open with Code` context menus |
 | **Anki** | `Anki.Anki` | WiX (`.msi`) | Custom `INSTALLFOLDER`, latest `-win-x64.msi` GitHub release fallback |
 | **Git** | `Git.Git` | Inno Setup (`.exe`) | Custom `/DIR`, `git config --global` (`user.name` & `user.email`) setup, latest `Git-*-64-bit.exe` GitHub release fallback |
+| **Windows Terminal** | `Microsoft.WindowsTerminal` | MSIX Bundle (`.msixbundle`) | PowerShell 7 default profile, `VSCode Dark Modern` theme, `ComicShannsMono Nerd Font`, custom starting folder (`%USERPROFILE%\dev`) |
+| **PowerShell 7** | `Microsoft.PowerShell` | MSIX Bundle (`.msixbundle`) | Auto-adds Starship prompt initialization to `$PROFILE` (`Microsoft.PowerShell_profile.ps1`) |
+| **Starship** | `Starship.Starship` | WiX (`.msi`) | Custom `APPLICATIONFOLDER`, latest `starship-x86_64-pc-windows-msvc.msi` GitHub release fallback |
 | **Steam** | `Valve.Steam` | NSIS (`.exe`) | Custom `/S /D=<dir>`, official Steam CDN multi-mirror fallback |
 
 ## CLI Usage

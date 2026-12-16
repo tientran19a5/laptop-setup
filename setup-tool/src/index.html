@@ -24,7 +24,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.2</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.3</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -182,7 +182,23 @@
       openFolder: 'Mở thư mục', install: 'Cài đặt', installingBtn: 'Đang cài...', waitingBtn: 'Đang chờ',
       empty: 'Không có ứng dụng nào khớp với bộ lọc hiện tại.',
       errFallback: 'Đã xảy ra lỗi khi cài đặt.',
-      m_registry: 'Windows Registry', m_directory: 'Thư mục cài đặt', m_path: 'Biến môi trường PATH',
+      m_registry: 'Windows Registry', m_msix: 'Gói ứng dụng MSIX', m_directory: 'Thư mục cài đặt', m_path: 'Biến môi trường PATH',
+      msixNote: 'Gói ứng dụng MSIX do Windows quản lý thư mục cài đặt.',
+      termSecTitle: 'Môi trường Dev Terminal (PowerShell 7 • Starship • ComicShannsMono)',
+      termDirLbl: 'Thư mục mặc định:',
+      termDirPh: '%USERPROFILE%\\dev',
+      termApplyBtn: 'Áp dụng cấu hình',
+      termApplyingBtn: 'Đang cấu hình...',
+      termSavedBadge: '✔ Đã đồng bộ cấu hình Terminal & Font',
+      termConfigured: 'Đã cấu hình đầy đủ',
+      termIncomplete: 'Chưa đồng bộ hết — bấm Áp dụng cấu hình',
+      termAutoApplyHint: 'Sẽ tự động cấu hình sau khi cài Terminal / PowerShell / Starship',
+      termRowReady: '✔ PowerShell 7 • Starship • ComicShannsMono • {dir}',
+      termRowIncomplete: 'Chưa đồng bộ hoàn chỉnh Terminal Dev (mở để xem / áp dụng)',
+      termBadgePwsh: 'PowerShell 7',
+      termBadgeStarship: 'Starship',
+      termBadgeFont: 'ComicShannsMono + VSCode Dark',
+      termBadgeDir: 'Thư mục {dir}',
       gitSecTitle: 'Cấu hình Git toàn cục (git config --global)',
       gitNamePh: 'Tên hiển thị khi commit (vd: Trần Văn Tiên)',
       gitEmailPh: 'Email commit (vd: ten@example.com)',
@@ -229,7 +245,23 @@
       openFolder: 'Open folder', install: 'Install', installingBtn: 'Installing...', waitingBtn: 'Waiting',
       empty: 'No apps match the current filter.',
       errFallback: 'An error occurred during installation.',
-      m_registry: 'Windows Registry', m_directory: 'Install folder', m_path: 'PATH variable',
+      m_registry: 'Windows Registry', m_msix: 'MSIX package', m_directory: 'Install folder', m_path: 'PATH variable',
+      msixNote: 'MSIX package location is managed automatically by Windows.',
+      termSecTitle: 'Terminal Dev Setup (PowerShell 7 • Starship • ComicShannsMono)',
+      termDirLbl: 'Default folder:',
+      termDirPh: '%USERPROFILE%\\dev',
+      termApplyBtn: 'Apply setup',
+      termApplyingBtn: 'Applying...',
+      termSavedBadge: '✔ Terminal & Font setup synced',
+      termConfigured: 'Fully configured',
+      termIncomplete: 'Incomplete — click Apply setup',
+      termAutoApplyHint: 'Will auto-configure after Terminal / PowerShell / Starship install',
+      termRowReady: '✔ PowerShell 7 • Starship • ComicShannsMono • {dir}',
+      termRowIncomplete: 'Terminal Dev setup incomplete (expand to inspect / apply)',
+      termBadgePwsh: 'PowerShell 7',
+      termBadgeStarship: 'Starship',
+      termBadgeFont: 'ComicShannsMono + VSCode Dark',
+      termBadgeDir: 'Folder {dir}',
       gitSecTitle: 'Global Git identity (git config --global)',
       gitNamePh: 'Commit author name (e.g. Tran Van Tien)',
       gitEmailPh: 'Commit email (e.g. name@example.com)',
@@ -293,6 +325,10 @@
   const userEditedGitInputs = new Set();
   let lastGitSavedSeq = 0;
   let gitSavedFlashUntil = 0;
+  let focusedTermDir = false;
+  let userEditedTermDir = false;
+  let lastTermSavedSeq = 0;
+  let termSavedFlashUntil = 0;
   let lastLogSeq = -1;
   const splashStart = performance.now();
   let splashDone = false;
@@ -391,10 +427,31 @@
         <div class="drawer-dir-row">
           <label class="drawer-dir-label" for="dir-${id}" data-role="lbl-dirinput"></label>
           <input id="dir-${id}" class="text-input" type="text" spellcheck="false" />
+          <span id="msix-note-${id}" class="msix-note" style="display:none;"></span>
           <button id="browse-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-browse"></button>
           <button id="default-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-default"></button>
           <button id="reinstall-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-reinstall" style="display:none;"></button>
         </div>
+        ${id === 'terminal' ? `
+        <div class="drawer-git-section" id="term-cfg-section">
+          <div class="drawer-git-head">
+            <span class="drawer-git-title" id="term-sec-title"></span>
+            <span class="drawer-git-hint" id="term-cfg-hint"></span>
+          </div>
+          <div class="term-badges" id="term-badges">
+            <span class="term-badge" id="term-b-pwsh"></span>
+            <span class="term-badge" id="term-b-starship"></span>
+            <span class="term-badge" id="term-b-font"></span>
+            <span class="term-badge" id="term-b-dir"></span>
+          </div>
+          <div class="drawer-git-row">
+            <label class="drawer-dir-label" for="term-dir" id="term-dir-lbl"></label>
+            <input id="term-dir" class="text-input" type="text" spellcheck="false" />
+            <button id="btn-term-browse" class="btn btn-outline btn-sm" type="button"></button>
+            <button id="btn-term-apply" class="btn btn-cobalt btn-sm" type="button"></button>
+          </div>
+          <div id="term-cfg-err" class="git-cfg-err" style="display:none;"></div>
+        </div>` : ''}
         ${id === 'git' ? `
         <div class="drawer-git-section" id="git-cfg-section">
           <div class="drawer-git-head">
@@ -456,8 +513,35 @@
     document.getElementById('reinstall-' + id).addEventListener('click', () => {
       const payload = { cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) };
       if (id === 'git') Object.assign(payload, gatherGitFields());
+      if (id === 'terminal' || id === 'powershell' || id === 'starship') Object.assign(payload, gatherTerminalFields());
       send(payload);
     });
+
+    if (id === 'terminal') {
+      const termDirEl = document.getElementById('term-dir');
+      termDirEl.addEventListener('focus', () => { focusedTermDir = true; });
+      termDirEl.addEventListener('input', () => {
+        userEditedTermDir = true;
+        renderAll();
+      });
+      termDirEl.addEventListener('blur', () => {
+        focusedTermDir = false;
+        send({ cmd: 'set_terminal_draft', starting_dir: termDirEl.value });
+        renderAll();
+      });
+      termDirEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          send({ cmd: 'apply_terminal_setup', starting_dir: termDirEl.value });
+        }
+      });
+      document.getElementById('btn-term-browse').addEventListener('click', () => {
+        send({ cmd: 'browse_terminal_dir' });
+      });
+      document.getElementById('btn-term-apply').addEventListener('click', () => {
+        send({ cmd: 'apply_terminal_setup', starting_dir: termDirEl.value });
+      });
+    }
 
     if (id === 'git') {
       const gitNameEl = document.getElementById('git-name');
@@ -550,6 +634,13 @@
     };
   }
 
+  function gatherTerminalFields() {
+    const el = document.getElementById('term-dir');
+    return {
+      terminal_starting_dir: el ? el.value : (latestState.terminal_draft_dir || '%USERPROFILE%\\dev'),
+    };
+  }
+
   function gatherCustomDirs() {
     const map = {};
     (latestState.apps || []).forEach((a) => {
@@ -609,6 +700,17 @@
       expandedIds.add('git');
     }
 
+    const termSavedSeq = s.terminal_saved_seq || 0;
+    if (termSavedSeq > lastTermSavedSeq) {
+      lastTermSavedSeq = termSavedSeq;
+      userEditedTermDir = false;
+      termSavedFlashUntil = performance.now() + 2600;
+      setTimeout(() => renderAll(), 2650);
+    }
+    if (s.terminal_error) {
+      expandedIds.add('terminal');
+    }
+
     const apps = s.apps || [];
     updateSplash(apps);
     let installedCount = 0;
@@ -666,6 +768,13 @@
       chkEl.checked = selectedIds.has(id);
 
       dirEl.disabled = isLocked;
+      dirEl.style.display = a.is_msix ? 'none' : '';
+      rowEl.querySelector('[data-role="lbl-dirinput"]').style.display = a.is_msix ? 'none' : '';
+      const msixNoteEl = document.getElementById('msix-note-' + id);
+      msixNoteEl.style.display = a.is_msix ? '' : 'none';
+      msixNoteEl.textContent = T('msixNote');
+      document.getElementById('browse-' + id).style.display = a.is_msix ? 'none' : '';
+      document.getElementById('default-' + id).style.display = a.is_msix ? 'none' : '';
       document.getElementById('browse-' + id).disabled = isLocked;
       document.getElementById('default-' + id).disabled = isLocked;
       document.getElementById('reinstall-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
@@ -739,6 +848,76 @@
         ].join('\u0002');
       }
 
+      let termSigPart = '';
+      if (id === 'terminal') {
+        const termDirEl = document.getElementById('term-dir');
+        if (!focusedTermDir && !userEditedTermDir) {
+          termDirEl.value = s.terminal_draft_dir || s.terminal_starting_dir || '%USERPROFILE%\\dev';
+        }
+        const termLocked = isLocked || !!s.terminal_saving;
+        termDirEl.disabled = termLocked;
+        document.getElementById('btn-term-browse').disabled = termLocked;
+        document.getElementById('btn-term-browse').textContent = T('browse');
+
+        const pwshInstalled = apps.some((x) => x.app_id === 'powershell' && x.status_kind === 'installed');
+        const starshipInstalled = apps.some((x) => x.app_id === 'starship' && x.status_kind === 'installed');
+        const termReady = pwshInstalled && starshipInstalled
+          && !!s.terminal_font_ok && !!s.terminal_starship_ok && !!s.terminal_wt_ok && !!s.terminal_dev_dir_ok;
+        const termFlash = performance.now() < termSavedFlashUntil;
+
+        document.getElementById('term-sec-title').textContent = T('termSecTitle');
+        document.getElementById('term-dir-lbl').textContent = T('termDirLbl');
+        termDirEl.placeholder = T('termDirPh');
+
+        const setBadge = (elId, ok, label) => {
+          const el = document.getElementById(elId);
+          el.className = 'term-badge ' + (ok ? 'ok' : 'warn');
+          el.textContent = (ok ? '✔ ' : '○ ') + label;
+        };
+        setBadge('term-b-pwsh', pwshInstalled, T('termBadgePwsh'));
+        setBadge('term-b-starship', starshipInstalled && !!s.terminal_starship_ok, T('termBadgeStarship'));
+        setBadge('term-b-font', !!s.terminal_font_ok && !!s.terminal_wt_ok, T('termBadgeFont'));
+        const curTermDir = (termDirEl.value || s.terminal_starting_dir || '%USERPROFILE%\\dev').trim();
+        setBadge('term-b-dir', !!s.terminal_dev_dir_ok, T('termBadgeDir', { dir: curTermDir }));
+
+        const tHintEl = document.getElementById('term-cfg-hint');
+        if (termFlash) {
+          tHintEl.className = 'drawer-git-hint ok';
+          tHintEl.textContent = T('termSavedBadge');
+        } else if (a.status_kind === 'installed') {
+          tHintEl.className = termReady ? 'drawer-git-hint ok' : 'drawer-git-hint warn';
+          tHintEl.textContent = termReady ? T('termConfigured') : T('termIncomplete');
+        } else {
+          tHintEl.className = 'drawer-git-hint';
+          tHintEl.textContent = T('termAutoApplyHint');
+        }
+
+        const applyBtn = document.getElementById('btn-term-apply');
+        applyBtn.disabled = termLocked;
+        applyBtn.textContent = s.terminal_saving ? T('termApplyingBtn') : T('termApplyBtn');
+
+        const tErrEl = document.getElementById('term-cfg-err');
+        if (s.terminal_error) {
+          tErrEl.style.display = 'block';
+          tErrEl.textContent = s.terminal_error;
+        } else {
+          tErrEl.style.display = 'none';
+        }
+
+        termSigPart = [
+          pwshInstalled ? '1' : '0',
+          starshipInstalled ? '1' : '0',
+          s.terminal_font_ok ? '1' : '0',
+          s.terminal_starship_ok ? '1' : '0',
+          s.terminal_wt_ok ? '1' : '0',
+          s.terminal_dev_dir_ok ? '1' : '0',
+          curTermDir,
+          s.terminal_saving ? '1' : '0',
+          s.terminal_error || '',
+          termFlash ? '1' : '0',
+        ].join('\u0002');
+      }
+
       const rowSig = [
         curLang,
         a.status_kind,
@@ -750,6 +929,7 @@
         a.error_text || '',
         effectiveDir,
         gitSigPart,
+        termSigPart,
       ].join('\u0001');
 
       if (rowEl.dataset.rowSig !== rowSig) {
@@ -790,6 +970,17 @@
               gitSubHtml = `<div class="git-id-sub ok" title="${escapeHtml(summary)}">Git: ${escapeHtml(summary)}</div>`;
             } else {
               gitSubHtml = `<div class="git-id-sub warn">${escapeHtml(T('gitRowMissing'))}</div>`;
+            }
+          } else if (id === 'terminal') {
+            const pwshOk = apps.some((x) => x.app_id === 'powershell' && x.status_kind === 'installed');
+            const starOk = apps.some((x) => x.app_id === 'starship' && x.status_kind === 'installed');
+            const termAllOk = pwshOk && starOk && !!s.terminal_font_ok && !!s.terminal_starship_ok && !!s.terminal_wt_ok && !!s.terminal_dev_dir_ok;
+            const curDir = (s.terminal_starting_dir || s.terminal_draft_dir || '%USERPROFILE%\\dev').trim();
+            if (termAllOk) {
+              const txt = T('termRowReady', { dir: curDir });
+              gitSubHtml = `<div class="git-id-sub ok" title="${escapeHtml(txt)}">${escapeHtml(txt)}</div>`;
+            } else {
+              gitSubHtml = `<div class="git-id-sub warn">${escapeHtml(T('termRowIncomplete'))}</div>`;
             }
           }
           infoEl.innerHTML = `<div class="info-main">
@@ -876,6 +1067,7 @@
           btn.onclick = () => {
             const payload = { cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) };
             if (id === 'git') Object.assign(payload, gatherGitFields());
+            if (id === 'terminal' || id === 'powershell' || id === 'starship') Object.assign(payload, gatherTerminalFields());
             send(payload);
           };
         }
@@ -948,7 +1140,7 @@
         targets.push({ app_id: a.app_id, custom_dir: dirEl ? dirEl.value : (a.custom_dir || ''), user_edited: userEditedInputs.has(a.app_id) });
       }
     }
-    if (targets.length > 0) send({ cmd: 'install_batch', targets, ...gatherGitFields() });
+    if (targets.length > 0) send({ cmd: 'install_batch', targets, ...gatherGitFields(), ...gatherTerminalFields() });
   });
 
   document.getElementById('chk-all').addEventListener('change', (e) => {
@@ -1006,6 +1198,15 @@
     btn.textContent = T('copied');
     setTimeout(() => { btn.textContent = T('copy'); }, 1400);
   });
+
+  window.__setTerminalDir = (val) => {
+    const el = document.getElementById('term-dir');
+    if (el) {
+      el.value = val;
+      userEditedTermDir = false;
+    }
+    renderAll();
+  };
 
   window.__setCustomDir = (appId, val) => {
     const dirEl = document.getElementById('dir-' + appId);

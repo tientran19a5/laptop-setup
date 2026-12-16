@@ -41,6 +41,8 @@ pub enum WorkerEvent {
     },
     GitIdentityLoaded(GitIdentity),
     GitConfigSaveFinished(Result<GitIdentity, String>),
+    TerminalSetupLoaded(crate::terminal_setup::TerminalSetupStatus),
+    TerminalSetupSaveFinished(Result<crate::terminal_setup::TerminalSetupStatus, String>),
     Log(String),
     InstallFinished {
         app_id: String,
@@ -396,6 +398,9 @@ pub fn scan_all_async(targets: Vec<(&'static AppSpec, String)>, bus: EventBus) {
             }
         }
 
+        let term_status = crate::terminal_setup::detect_terminal_setup(None);
+        bus.push(WorkerEvent::TerminalSetupLoaded(term_status));
+
         let winget = check_winget_version();
         bus.push(WorkerEvent::WingetStatus(winget));
     });
@@ -688,12 +693,56 @@ fn finalize_git_post_install(
     )));
 }
 
+pub fn apply_terminal_setup_async(starting_dir: String, bus: EventBus) {
+    std::thread::spawn(move || {
+        let res = crate::terminal_setup::apply_terminal_dev_setup(&starting_dir, &bus);
+        if let Err(ref err) = res {
+            bus.push(WorkerEvent::Log(format!("✖ [Terminal] {}", err)));
+        }
+        bus.push(WorkerEvent::TerminalSetupSaveFinished(res));
+    });
+}
+
+fn finalize_terminal_post_install(
+    spec: &AppSpec,
+    verified: &DetectionStatus,
+    terminal_dir_cfg: &Option<String>,
+    bus: &EventBus,
+) {
+    if !matches!(spec.id, "terminal" | "powershell" | "starship") || !verified.is_installed() {
+        return;
+    }
+    let dir = terminal_dir_cfg
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(crate::terminal_setup::DEFAULT_DEV_DIR);
+
+    match crate::terminal_setup::apply_terminal_dev_setup(dir, bus) {
+        Ok(status) => {
+            bus.push(WorkerEvent::TerminalSetupSaveFinished(Ok(status)));
+        }
+        Err(err) => {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "⚠ [Terminal] Đã cài xong {} nhưng chưa hoàn tất cấu hình Terminal: {}",
+                "⚠ [Terminal] Installed {} but Terminal setup hit an issue: {}",
+                spec.name,
+                err
+            )));
+            bus.push(WorkerEvent::TerminalSetupLoaded(
+                crate::terminal_setup::detect_terminal_setup(Some(dir)),
+            ));
+        }
+    }
+}
+
 pub fn install_app_async(
     spec: &'static AppSpec,
     custom_dir_raw: String,
     default_dir: String,
     user_customized_dir: bool,
     git_cfg: Option<(Option<String>, Option<String>)>,
+    terminal_dir_cfg: Option<String>,
     bus: EventBus,
 ) {
     std::thread::spawn(move || {
@@ -788,6 +837,7 @@ pub fn install_app_async(
                         wg_args.push(winget_override);
                     }
                 }
+                InstallerKind::Msix => {}
             }
 
             let spawned = Command::new("winget")
@@ -834,6 +884,7 @@ pub fn install_app_async(
                         spec.name
                     )));
                     finalize_git_post_install(spec, &verified, &git_cfg, &bus);
+                    finalize_terminal_post_install(spec, &verified, &terminal_dir_cfg, &bus);
                     bus.push(WorkerEvent::InstallFinished {
                         app_id: spec.id.to_string(),
                         status: verified,
@@ -936,6 +987,23 @@ pub fn install_app_async(
                 }
                 cmd.creation_flags(CREATE_NO_WINDOW).output()
             }
+            InstallerKind::Msix => {
+                let ps_cmd = format!(
+                    "Add-AppxPackage -Path '{}'",
+                    temp_path.to_string_lossy().replace('\'', "''")
+                );
+                Command::new("powershell.exe")
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-Command",
+                        &ps_cmd,
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+            }
         };
 
         let _ = fs::remove_file(&temp_path);
@@ -951,6 +1019,7 @@ pub fn install_app_async(
                         spec.name
                     )));
                     finalize_git_post_install(spec, &verified, &git_cfg, &bus);
+                    finalize_terminal_post_install(spec, &verified, &terminal_dir_cfg, &bus);
                     bus.push(WorkerEvent::InstallFinished {
                         app_id: spec.id.to_string(),
                         status: verified,
@@ -1194,8 +1263,11 @@ pub fn is_valid_installer_header(filename: &str, len: u64, head: &[u8]) -> bool 
     if len <= 1_000_000 {
         return false;
     }
-    if filename.to_ascii_lowercase().ends_with(".msi") {
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".msi") {
         head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+    } else if lower.ends_with(".msix") || lower.ends_with(".msixbundle") {
+        head.starts_with(b"PK\x03\x04")
     } else {
         head.starts_with(b"MZ")
     }
@@ -1413,6 +1485,7 @@ mod tests {
             folder_leaf_name: "Steam",
             uninstall_reg_subkeys: &[],
             uninstall_name_prefixes: &[],
+            appx_package_prefixes: &[],
             standard_dirs: &[],
             exe_rel_path: "nonexistent_test_app_99999.exe",
             cli_shim_rel_paths: &[],

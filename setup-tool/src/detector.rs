@@ -1,7 +1,7 @@
 use crate::catalog::AppSpec;
 use crate::win32::{
-    enumerate_uninstall_entries, expand_env_vars, read_exe_file_version, reg_read_string,
-    UninstallEntry, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+    enumerate_appx_packages, enumerate_uninstall_entries, expand_env_vars, read_exe_file_version,
+    reg_read_string, AppxPackageEntry, UninstallEntry, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
 };
 use std::collections::HashSet;
 use std::fs;
@@ -258,6 +258,7 @@ pub fn matches_uninstall_prefix(display_name: &str, prefixes: &[&str]) -> bool {
 pub struct ScanContext {
     path_dirs: Vec<PathBuf>,
     uninstall_entries: Vec<UninstallEntry>,
+    appx_packages: Vec<AppxPackageEntry>,
 }
 
 impl ScanContext {
@@ -265,6 +266,7 @@ impl ScanContext {
         Self {
             path_dirs: collect_fresh_path_dirs(),
             uninstall_entries: enumerate_uninstall_entries(),
+            appx_packages: enumerate_appx_packages(),
         }
     }
 }
@@ -332,6 +334,37 @@ fn detect_layer1b_entries(spec: &AppSpec, entries: &[UninstallEntry]) -> Option<
                     method: "registry".into(),
                 });
             }
+        }
+    }
+    None
+}
+
+fn detect_layer1c_appx(spec: &AppSpec, appx_packages: &[AppxPackageEntry]) -> Option<DetectionStatus> {
+    if spec.appx_package_prefixes.is_empty() {
+        return None;
+    }
+    for pkg in appx_packages {
+        let full_lower = pkg.full_name.to_ascii_lowercase();
+        let matches = spec
+            .appx_package_prefixes
+            .iter()
+            .any(|p| full_lower.starts_with(&p.to_ascii_lowercase()));
+        if !matches {
+            continue;
+        }
+        let dir = PathBuf::from(&pkg.root_folder);
+        if let Some((ver, install_dir, exe_path)) = verify_install_dir(&dir, spec) {
+            let final_ver = if !pkg.version.is_empty() {
+                pkg.version.clone()
+            } else {
+                ver
+            };
+            return Some(DetectionStatus::Installed {
+                version: final_ver,
+                install_dir,
+                exe_path,
+                method: "msix".into(),
+            });
         }
     }
     None
@@ -429,6 +462,7 @@ pub fn detect_app_with_ctx(
 ) -> DetectionStatus {
     detect_layer1a_exact_keys(spec)
         .or_else(|| detect_layer1b_entries(spec, &ctx.uninstall_entries))
+        .or_else(|| detect_layer1c_appx(spec, &ctx.appx_packages))
         .or_else(|| detect_layer2_dirs(spec, custom_dir_hint))
         .or_else(|| detect_layer3_path(spec, &ctx.path_dirs))
         .unwrap_or(DetectionStatus::NotInstalled)
@@ -440,6 +474,10 @@ pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionSta
         .or_else(|| {
             let entries = enumerate_uninstall_entries();
             detect_layer1b_entries(spec, &entries)
+        })
+        .or_else(|| {
+            let appx = enumerate_appx_packages();
+            detect_layer1c_appx(spec, &appx)
         })
         .or_else(|| {
             let path_dirs = collect_fresh_path_dirs();

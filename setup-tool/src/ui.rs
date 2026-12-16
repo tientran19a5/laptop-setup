@@ -1,9 +1,13 @@
-use crate::catalog::{AppSpec, APPS, DEFAULT_BASE_DIR};
+use crate::catalog::{AppSpec, InstallerKind, APPS, DEFAULT_BASE_DIR};
 use crate::detector::{normalize_selected_install_dir, DetectionStatus};
 use crate::installer::{
-    bootstrap_webview2, install_app_async, query_git_identity_async, save_git_identity_async,
-    scan_all_async, start_background_app_watcher, trigger_silent_scan_async, validate_git_identity,
-    EventBus, GitIdentity, HintMap, WorkerEvent,
+    apply_terminal_setup_async, bootstrap_webview2, install_app_async, query_git_identity_async,
+    save_git_identity_async, scan_all_async, start_background_app_watcher,
+    trigger_silent_scan_async, validate_git_identity, EventBus, GitIdentity, HintMap, WorkerEvent,
+};
+use crate::terminal_setup::{
+    resolve_pwsh_profile_path, resolve_wt_settings_path, validate_starting_dir,
+    TerminalSetupStatus, DEFAULT_DEV_DIR,
 };
 use crate::updater::{
     check_self_update_async, perform_self_update_async, start_background_update_watcher,
@@ -81,6 +85,8 @@ enum IpcCommand {
         git_user_name: Option<String>,
         #[serde(default)]
         git_user_email: Option<String>,
+        #[serde(default)]
+        terminal_starting_dir: Option<String>,
     },
     InstallBatch {
         targets: Vec<BatchInstallTarget>,
@@ -88,6 +94,8 @@ enum IpcCommand {
         git_user_name: Option<String>,
         #[serde(default)]
         git_user_email: Option<String>,
+        #[serde(default)]
+        terminal_starting_dir: Option<String>,
     },
     SaveGitConfig {
         user_name: String,
@@ -96,6 +104,13 @@ enum IpcCommand {
     SetGitDraft {
         user_name: String,
         user_email: String,
+    },
+    SetTerminalDraft {
+        starting_dir: String,
+    },
+    BrowseTerminalDir,
+    ApplyTerminalSetup {
+        starting_dir: String,
     },
     OpenDir {
         app_id: String,
@@ -121,6 +136,7 @@ struct AppCardPayload<'a> {
     folder_leaf_name: &'a str,
     default_dir: &'a str,
     custom_dir: &'a str,
+    is_msix: bool,
     status_kind: &'a str,
     version: Option<&'a str>,
     install_dir: Option<&'a str>,
@@ -149,6 +165,15 @@ struct DashboardPayload<'a> {
     git_config_saving: bool,
     git_config_error: Option<&'a str>,
     git_config_saved_seq: u64,
+    terminal_font_ok: bool,
+    terminal_starship_ok: bool,
+    terminal_wt_ok: bool,
+    terminal_dev_dir_ok: bool,
+    terminal_starting_dir: &'a str,
+    terminal_draft_dir: &'a str,
+    terminal_saving: bool,
+    terminal_error: Option<&'a str>,
+    terminal_saved_seq: u64,
     apps: Vec<AppCardPayload<'a>>,
     logs: Vec<&'a str>,
     log_seq: u64,
@@ -180,6 +205,11 @@ struct AppController {
     git_config_saving: bool,
     git_config_error: Option<String>,
     git_config_saved_seq: u64,
+    terminal_live: TerminalSetupStatus,
+    terminal_draft_dir: String,
+    terminal_saving: bool,
+    terminal_error: Option<String>,
+    terminal_saved_seq: u64,
     logs: VecDeque<String>,
     log_seq: u64,
     bus: EventBus,
@@ -237,6 +267,11 @@ impl AppController {
             git_config_saving: false,
             git_config_error: None,
             git_config_saved_seq: 0,
+            terminal_live: TerminalSetupStatus::default(),
+            terminal_draft_dir: DEFAULT_DEV_DIR.to_string(),
+            terminal_saving: false,
+            terminal_error: None,
+            terminal_saved_seq: 0,
             logs,
             log_seq: 1,
             bus,
@@ -262,6 +297,35 @@ impl AppController {
         self.git_draft_email = email.clone();
         prefs.git_user_name = if name.is_empty() { None } else { Some(name) };
         prefs.git_user_email = if email.is_empty() { None } else { Some(email) };
+        crate::i18n::save_prefs(prefs);
+    }
+
+    fn set_initial_terminal_draft(&mut self, dir: Option<&str>) {
+        let trimmed = dir.unwrap_or("").trim();
+        self.terminal_draft_dir = if trimmed.is_empty() {
+            DEFAULT_DEV_DIR.to_string()
+        } else {
+            trimmed.to_string()
+        };
+    }
+
+    fn update_terminal_draft_and_prefs(
+        &mut self,
+        prefs: &mut crate::i18n::Prefs,
+        raw_dir: &str,
+    ) {
+        let trimmed = raw_dir.trim();
+        let val = if trimmed.is_empty() {
+            DEFAULT_DEV_DIR.to_string()
+        } else {
+            trimmed.to_string()
+        };
+        self.terminal_draft_dir = val.clone();
+        prefs.terminal_starting_dir = if val == DEFAULT_DEV_DIR {
+            None
+        } else {
+            Some(val)
+        };
         crate::i18n::save_prefs(prefs);
     }
 
@@ -368,12 +432,18 @@ impl AppController {
                 } else {
                     None
                 };
+                let terminal_dir_cfg = if matches!(item.spec.id, "terminal" | "powershell" | "starship") {
+                    Some(self.terminal_draft_dir.clone())
+                } else {
+                    None
+                };
                 install_app_async(
                     item.spec,
                     next_dir,
                     item.default_dir.clone(),
                     item.user_customized_dir,
                     git_cfg,
+                    terminal_dir_cfg,
                     self.bus.clone(),
                 );
                 break;
@@ -500,6 +570,31 @@ impl AppController {
                     }
                     dirty = true;
                 }
+                WorkerEvent::TerminalSetupLoaded(status) => {
+                    if self.terminal_draft_dir == DEFAULT_DEV_DIR && !status.starting_dir.is_empty()
+                    {
+                        self.terminal_draft_dir = status.starting_dir.clone();
+                    }
+                    if self.terminal_live != status {
+                        self.terminal_live = status;
+                        dirty = true;
+                    }
+                }
+                WorkerEvent::TerminalSetupSaveFinished(res) => {
+                    self.terminal_saving = false;
+                    match res {
+                        Ok(status) => {
+                            self.terminal_draft_dir = status.starting_dir.clone();
+                            self.terminal_live = status;
+                            self.terminal_error = None;
+                            self.terminal_saved_seq += 1;
+                        }
+                        Err(err) => {
+                            self.terminal_error = Some(err);
+                        }
+                    }
+                    dirty = true;
+                }
                 WorkerEvent::Log(line) => {
                     self.push_log(line);
                     dirty = true;
@@ -588,6 +683,7 @@ impl AppController {
                 folder_leaf_name: item.spec.folder_leaf_name,
                 default_dir: &item.default_dir,
                 custom_dir: &item.custom_dir,
+                is_msix: matches!(item.spec.installer_kind, InstallerKind::Msix),
                 status_kind,
                 version,
                 install_dir,
@@ -616,6 +712,15 @@ impl AppController {
             git_config_saving: self.git_config_saving,
             git_config_error: self.git_config_error.as_deref(),
             git_config_saved_seq: self.git_config_saved_seq,
+            terminal_font_ok: self.terminal_live.font_installed,
+            terminal_starship_ok: self.terminal_live.starship_profile_configured,
+            terminal_wt_ok: self.terminal_live.wt_profile_configured,
+            terminal_dev_dir_ok: self.terminal_live.dev_dir_exists,
+            terminal_starting_dir: &self.terminal_live.starting_dir,
+            terminal_draft_dir: &self.terminal_draft_dir,
+            terminal_saving: self.terminal_saving,
+            terminal_error: self.terminal_error.as_deref(),
+            terminal_saved_seq: self.terminal_saved_seq,
             apps: app_cards,
             logs: self.logs.iter().map(|s| s.as_str()).collect(),
             log_seq: self.log_seq,
@@ -724,6 +829,7 @@ pub fn run_gui() {
         prefs.git_user_name.as_deref(),
         prefs.git_user_email.as_deref(),
     );
+    controller.set_initial_terminal_draft(prefs.terminal_starting_dir.as_deref());
 
     // Store WebView2 cache inside %TEMP% so Downloads / release folder stays 100% clean.
     // Fallback to a per-process temp dir if the shared cache dir is locked by another integrity level (e.g. Admin vs User).
@@ -971,7 +1077,13 @@ pub fn run_gui() {
                             user_edited,
                             git_user_name,
                             git_user_email,
+                            terminal_starting_dir,
                         } => {
+                            if matches!(app_id.as_str(), "terminal" | "powershell" | "starship") {
+                                if let Some(ref td) = terminal_starting_dir {
+                                    controller.update_terminal_draft_and_prefs(&mut prefs, td);
+                                }
+                            }
                             let mut allow_install = true;
                             if app_id == "git" {
                                 if git_user_name.is_some() || git_user_email.is_some() {
@@ -1005,7 +1117,11 @@ pub fn run_gui() {
                             targets,
                             git_user_name,
                             git_user_email,
+                            terminal_starting_dir,
                         } => {
+                            if let Some(ref td) = terminal_starting_dir {
+                                controller.update_terminal_draft_and_prefs(&mut prefs, td);
+                            }
                             let has_git = targets.iter().any(|t| t.app_id == "git");
                             let mut git_valid = true;
                             if has_git {
@@ -1129,6 +1245,59 @@ pub fn run_gui() {
                             let _ =
                                 webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
+                        IpcCommand::SetTerminalDraft { starting_dir } => {
+                            controller.update_terminal_draft_and_prefs(&mut prefs, &starting_dir);
+                            if validate_starting_dir(&controller.terminal_draft_dir).is_ok() {
+                                controller.terminal_error = None;
+                            }
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
+                        }
+                        IpcCommand::BrowseTerminalDir => {
+                            let prompt = crate::tr!(
+                                "Chọn thư mục mặc định khi mở Terminal (ví dụ C:\\Users\\...\\dev)",
+                                "Choose the default starting folder for Terminal (e.g. C:\\Users\\...\\dev)"
+                            );
+                            if let Some(picked) =
+                                browse_for_folder(window.hwnd() as crate::win32::HWND, &prompt)
+                            {
+                                let chosen = match validate_starting_dir(&picked) {
+                                    Ok((disp, _, _)) => disp,
+                                    Err(_) => picked.trim().to_string(),
+                                };
+                                controller.update_terminal_draft_and_prefs(&mut prefs, &chosen);
+                                controller.terminal_error = None;
+                                if let Ok(dir_j) = serde_json::to_string(&chosen) {
+                                    let _ = webview.evaluate_script(&format!(
+                                        "window.__setTerminalDir({});",
+                                        dir_j
+                                    ));
+                                }
+                                let json = controller.to_json();
+                                let _ = webview
+                                    .evaluate_script(&format!("window.__applyState({});", json));
+                            }
+                        }
+                        IpcCommand::ApplyTerminalSetup { starting_dir } => {
+                            controller.update_terminal_draft_and_prefs(&mut prefs, &starting_dir);
+                            match validate_starting_dir(&controller.terminal_draft_dir) {
+                                Err(err) => {
+                                    controller.terminal_error = Some(err.clone());
+                                    controller.push_log(format!("✖ [Terminal] {}", err));
+                                }
+                                Ok((disp, _, _)) => {
+                                    if !controller.terminal_saving {
+                                        controller.terminal_saving = true;
+                                        controller.terminal_error = None;
+                                        apply_terminal_setup_async(disp, controller.bus.clone());
+                                    }
+                                }
+                            }
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
+                        }
                         IpcCommand::OpenDir { app_id } => {
                             if let Some(item) =
                                 controller.items.iter().find(|i| i.spec.id == app_id)
@@ -1136,7 +1305,30 @@ pub fn run_gui() {
                                 if let DetectionStatus::Installed { install_dir, .. } =
                                     &item.status
                                 {
-                                    open_folder_in_explorer(install_dir);
+                                    let is_windows_apps = install_dir
+                                        .to_ascii_lowercase()
+                                        .contains(r"\windowsapps\");
+                                    if is_windows_apps && app_id == "terminal" {
+                                        let wt_dir = resolve_wt_settings_path()
+                                            .parent()
+                                            .map(|p| p.to_path_buf());
+                                        if let Some(d) = wt_dir.filter(|d| d.is_dir()) {
+                                            open_folder_in_explorer(&d.to_string_lossy());
+                                        } else {
+                                            open_folder_in_explorer(install_dir);
+                                        }
+                                    } else if is_windows_apps && app_id == "powershell" {
+                                        let ps_dir = resolve_pwsh_profile_path()
+                                            .parent()
+                                            .map(|p| p.to_path_buf());
+                                        if let Some(d) = ps_dir.filter(|d| d.is_dir()) {
+                                            open_folder_in_explorer(&d.to_string_lossy());
+                                        } else {
+                                            open_folder_in_explorer(install_dir);
+                                        }
+                                    } else {
+                                        open_folder_in_explorer(install_dir);
+                                    }
                                 }
                             }
                         }
@@ -1192,6 +1384,9 @@ mod tests {
         assert!(json.contains("\"app_id\":\"vscode\""));
         assert!(json.contains("\"app_id\":\"anki\""));
         assert!(json.contains("\"app_id\":\"git\""));
+        assert!(json.contains("\"app_id\":\"terminal\""));
+        assert!(json.contains("\"app_id\":\"powershell\""));
+        assert!(json.contains("\"app_id\":\"starship\""));
         assert!(json.contains("\"app_id\":\"steam\""));
         // Verify non-busy items can be queued when status is NotInstalled
         ctrl.items[0].status = DetectionStatus::NotInstalled;
@@ -1335,5 +1530,36 @@ mod tests {
         let json1 = ctrl.to_json();
         assert!(json1.contains("\"git_user_email\":\"new@example.com\""));
         assert!(json1.contains("\"git_config_saved_seq\":1"));
+    }
+
+    #[test]
+    fn test_terminal_setup_state_and_payload_serialization() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus.clone(), "vi", "dark", None);
+        ctrl.set_initial_terminal_draft(Some(r"%USERPROFILE%\dev"));
+        let json0 = ctrl.to_json();
+        assert!(json0.contains("\"terminal_font_ok\":false"));
+        assert!(json0.contains("\"terminal_saved_seq\":0"));
+        assert!(json0.contains("\"is_msix\":true"));
+
+        ctrl.terminal_saving = true;
+        bus.push(WorkerEvent::TerminalSetupSaveFinished(Ok(
+            TerminalSetupStatus {
+                font_installed: true,
+                starship_profile_configured: true,
+                wt_profile_configured: true,
+                dev_dir_exists: true,
+                starting_dir: r"%USERPROFILE%\dev".to_string(),
+            },
+        )));
+        assert!(ctrl.drain_worker_events());
+        assert!(!ctrl.terminal_saving);
+        assert_eq!(ctrl.terminal_saved_seq, 1);
+        let json1 = ctrl.to_json();
+        assert!(json1.contains("\"terminal_font_ok\":true"));
+        assert!(json1.contains("\"terminal_starship_ok\":true"));
+        assert!(json1.contains("\"terminal_wt_ok\":true"));
+        assert!(json1.contains("\"terminal_dev_dir_ok\":true"));
+        assert!(json1.contains("\"terminal_saved_seq\":1"));
     }
 }

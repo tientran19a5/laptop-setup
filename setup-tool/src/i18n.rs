@@ -34,6 +34,8 @@ pub struct Prefs {
     pub git_user_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_user_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_starting_dir: Option<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -91,10 +93,11 @@ pub fn resolve_lang(prefs: &Prefs) -> &'static str {
     }
 }
 
-/// Human-readable label for a detection method key (`registry` / `directory` / `path`).
+/// Human-readable label for a detection method key (`registry` / `msix` / `directory` / `path`).
 pub fn method_label(key: &str) -> String {
     match key {
         "registry" => tr!("Windows Registry", "Windows Registry"),
+        "msix" => tr!("Gói ứng dụng MSIX", "MSIX package"),
         "directory" => tr!("Thư mục cài đặt", "Install folder"),
         "path" => tr!("Biến môi trường PATH", "PATH variable"),
         other => other.to_string(),
@@ -143,6 +146,7 @@ mod tests {
             base_dir: Some(r"C:\Installers".into()),
             git_user_name: Some("Trần Tiến".into()),
             git_user_email: Some("tien@example.com".into()),
+            terminal_starting_dir: Some(r"%USERPROFILE%\dev".into()),
         };
         let json = serde_json::to_string(&populated).unwrap();
         let back: Prefs = serde_json::from_str(&json).unwrap();
