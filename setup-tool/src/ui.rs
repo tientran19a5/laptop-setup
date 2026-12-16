@@ -984,10 +984,7 @@ fn center_window(window: &tao::window::Window) {
 }
 
 fn window_title() -> String {
-    crate::tr!(
-        "Laptop Setup — Quản lý cài đặt phần mềm",
-        "Laptop Setup — Software setup manager"
-    )
+    "Laptop Setup".to_string()
 }
 
 fn theme_enum(theme: &str) -> Theme {
@@ -1112,11 +1109,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let title = if setup_mode {
-        crate::tr!("Cài đặt Laptop Setup", "Laptop Setup Installer")
-    } else {
-        window_title()
-    };
+    let title = window_title();
 
     // Created hidden so it can be centered and revealed only once the UI has painted (no flash/jump).
     let mut builder = WindowBuilder::new()
@@ -1820,11 +1813,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                 crate::i18n::set_english(l == "en");
                                 controller.lang = l.to_string();
                                 prefs.lang = Some(l.to_string());
-                                window.set_title(&if setup_mode {
-                                    crate::tr!("Cài đặt Laptop Setup", "Laptop Setup Installer")
-                                } else {
-                                    window_title()
-                                });
+                                window.set_title(&window_title());
                                 if let Some(ref th) = tray_handle {
                                     th.update_state(build_tray_state(&controller));
                                 }
