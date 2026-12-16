@@ -9,8 +9,9 @@ use std::ptr::{null, null_mut};
 use crate::detector::normalize_selected_install_dir;
 use crate::installer::{sanitize_custom_dir, EventBus, WorkerEvent};
 use crate::win32::{
-    reg_read_string, to_wide, DWORD, HKEY, HKEY_CURRENT_USER, HWND, IDOK, KEY_SET_VALUE,
-    MB_ICONINFORMATION, MB_OKCANCEL, REG_SZ, UINT,
+    create_shell_shortcut, get_special_folder_path, reg_read_string, to_wide, CSIDL_DESKTOPDIRECTORY,
+    CSIDL_PROGRAMS, DWORD, HKEY, HKEY_CURRENT_USER, HWND, IDOK, KEY_SET_VALUE, MB_ICONINFORMATION,
+    MB_OKCANCEL, REG_SZ, UINT,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -68,6 +69,40 @@ pub fn registered_install_dir() -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(trimmed))
+}
+
+#[derive(Debug, Clone)]
+pub struct ExistingInstallInfo {
+    pub install_dir: String,
+    pub version: String,
+}
+
+pub fn detect_existing_installation() -> Option<ExistingInstallInfo> {
+    let dir = registered_install_dir()?;
+    let s = dir.to_string_lossy().to_string();
+    if s.to_ascii_lowercase()
+        .ends_with(r"\appdata\local\programs\laptop setup")
+    {
+        return None;
+    }
+    let exe = dir.join("Laptop Setup.exe");
+    if !exe.is_file() {
+        return None;
+    }
+    let version = reg_read_string(HKEY_CURRENT_USER, UNINSTALL_SUBKEY, "DisplayVersion")
+        .or_else(|| crate::win32::read_exe_file_version(&exe))
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    Some(ExistingInstallInfo {
+        install_dir: s,
+        version,
+    })
+}
+
+pub fn launch_existing_installation() -> bool {
+    let Some(exe) = installed_exe_path().filter(|p| p.is_file()) else {
+        return false;
+    };
+    Command::new(&exe).spawn().is_ok()
 }
 
 pub fn default_wizard_install_dir() -> String {
@@ -229,92 +264,42 @@ pub fn refresh_installed_version_if_applicable() {
     }
 }
 
-fn ps_escape(s: &str) -> String {
-    s.replace('\'', "''")
-}
-
 fn apply_shortcuts(
     exe_path: &Path,
     install_dir: &Path,
     desktop: bool,
     start_menu: bool,
 ) -> Result<(), String> {
-    let exe_esc = ps_escape(&exe_path.to_string_lossy());
-    let dir_esc = ps_escape(&install_dir.to_string_lossy());
-    let desk_flag = if desktop { "$true" } else { "$false" };
-    let start_flag = if start_menu { "$true" } else { "$false" };
-    let script = format!(
-        "$ws = New-Object -ComObject WScript.Shell; \
-         $targets = @(@('Desktop', {desk}), @('Programs', {start})); \
-         foreach ($t in $targets) {{ \
-           $dir = [Environment]::GetFolderPath($t[0]); \
-           if ($dir) {{ \
-             $lnk = Join-Path $dir 'Laptop Setup.lnk'; \
-             if ($t[1]) {{ \
-               $sc = $ws.CreateShortcut($lnk); \
-               $sc.TargetPath = '{exe}'; \
-               $sc.WorkingDirectory = '{wd}'; \
-               $sc.IconLocation = '{exe},0'; \
-               $sc.Description = 'Laptop Setup'; \
-               $sc.Save(); \
-             }} else {{ \
-               Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue; \
-             }} \
-           }} \
-         }}",
-        desk = desk_flag,
-        start = start_flag,
-        exe = exe_esc,
-        wd = dir_esc
-    );
-
-    let out = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("PowerShell error: {}", e))?;
-
-    if out.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if stderr.is_empty() {
-            crate::tr!(
-                "Không thể tạo shortcut trên Desktop / Start Menu.",
-                "Could not create Desktop / Start Menu shortcuts."
-            )
+    for (csidl, enabled) in [
+        (CSIDL_DESKTOPDIRECTORY, desktop),
+        (CSIDL_PROGRAMS, start_menu),
+    ] {
+        let Some(dir) = get_special_folder_path(csidl) else {
+            continue;
+        };
+        let lnk = dir.join("Laptop Setup.lnk");
+        if enabled {
+            create_shell_shortcut(&lnk, exe_path, install_dir, "Laptop Setup").map_err(|e| {
+                crate::tr!(
+                    "Không thể tạo shortcut ({}): {}",
+                    "Could not create shortcut ({}): {}",
+                    lnk.display(),
+                    e
+                )
+            })?;
         } else {
-            stderr
-        })
+            let _ = fs::remove_file(&lnk);
+        }
     }
+    Ok(())
 }
 
 fn remove_shortcuts() {
-    let script = "foreach ($sp in @('Desktop', 'Programs')) { \
-        $dir = [Environment]::GetFolderPath($sp); \
-        if ($dir) { \
-          $lnk = Join-Path $dir 'Laptop Setup.lnk'; \
-          Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue; \
-        } \
-      }";
-    let _ = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
+    for csidl in [CSIDL_DESKTOPDIRECTORY, CSIDL_PROGRAMS] {
+        if let Some(dir) = get_special_folder_path(csidl) {
+            let _ = fs::remove_file(dir.join("Laptop Setup.lnk"));
+        }
+    }
 }
 
 fn cleanup_legacy_localappdata_copy(chosen_dir: &Path) {
@@ -356,9 +341,17 @@ pub fn run_wizard_install_async(opts: WizardInstallOptions, bus: EventBus) {
             percent: 15,
         });
 
+        let prev_dir = registered_install_dir();
         let target_dir = PathBuf::from(&target_dir_str);
         crate::tray::request_existing_exit();
         cleanup_legacy_localappdata_copy(&target_dir);
+        if let Some(ref old_dir) = prev_dir {
+            if !paths_equal(old_dir, &target_dir) {
+                let _ = fs::remove_file(old_dir.join("Laptop Setup.exe"));
+                let _ = fs::remove_file(old_dir.join("Laptop Setup.exe.old"));
+                let _ = fs::remove_dir(old_dir);
+            }
+        }
 
         if let Err(e) = fs::create_dir_all(&target_dir) {
             bus.push(WorkerEvent::WizardFinished(Err(crate::tr!(
@@ -452,6 +445,7 @@ pub fn run_wizard_install_async(opts: WizardInstallOptions, bus: EventBus) {
             }
         }
         prefs.base_dir = None;
+        prefs.lang = None;
         crate::i18n::save_prefs(&prefs);
 
         bus.push(WorkerEvent::WizardProgress {
@@ -473,6 +467,84 @@ pub fn run_wizard_install_async(opts: WizardInstallOptions, bus: EventBus) {
 
         std::thread::sleep(std::time::Duration::from_millis(180));
         bus.push(WorkerEvent::WizardFinished(Ok(())));
+    });
+}
+
+pub fn run_wizard_uninstall_async(bus: EventBus) {
+    std::thread::spawn(move || {
+        bus.push(WorkerEvent::WizardProgress {
+            step: crate::tr!(
+                "Đang đóng Laptop Setup đang chạy...",
+                "Closing running Laptop Setup..."
+            ),
+            percent: 25,
+        });
+        crate::tray::request_existing_exit();
+
+        bus.push(WorkerEvent::WizardProgress {
+            step: crate::tr!(
+                "Đang xóa shortcut & mục khởi động...",
+                "Removing shortcuts & startup entry..."
+            ),
+            percent: 60,
+        });
+        remove_shortcuts();
+        let _ = crate::tray::set_auto_start_enabled(false);
+
+        bus.push(WorkerEvent::WizardProgress {
+            step: crate::tr!(
+                "Đang gỡ bỏ tệp ứng dụng...",
+                "Removing application files..."
+            ),
+            percent: 90,
+        });
+
+        if let Some(dir) = registered_install_dir() {
+            let exe = dir.join("Laptop Setup.exe");
+            if exe.is_file() {
+                let mut remove_err = None;
+                for attempt in 0..6 {
+                    match fs::remove_file(&exe) {
+                        Ok(()) => {
+                            remove_err = None;
+                            break;
+                        }
+                        Err(e) if attempt + 1 < 6 => {
+                            remove_err = Some(e);
+                            std::thread::sleep(std::time::Duration::from_millis(150));
+                        }
+                        Err(e) => {
+                            remove_err = Some(e);
+                        }
+                    }
+                }
+                if exe.is_file() {
+                    let msg = remove_err
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "File is still in use".to_string());
+                    bus.push(WorkerEvent::WizardUninstalled(Err(crate::tr!(
+                        "Không thể xóa Laptop Setup.exe (tệp đang được sử dụng): {}",
+                        "Could not remove Laptop Setup.exe (file is still in use): {}",
+                        msg
+                    ))));
+                    return;
+                }
+            }
+            let _ = fs::remove_file(dir.join("Laptop Setup.exe.old"));
+            let _ = fs::remove_dir(&dir);
+        }
+
+        cleanup_legacy_localappdata_copy(Path::new(""));
+        let subkey_w = to_wide(UNINSTALL_SUBKEY);
+        unsafe {
+            RegDeleteKeyW(HKEY_CURRENT_USER, subkey_w.as_ptr());
+        }
+
+        bus.push(WorkerEvent::WizardProgress {
+            step: crate::tr!("Đã gỡ cài đặt.", "Uninstalled."),
+            percent: 100,
+        });
+        bus.push(WorkerEvent::WizardUninstalled(Ok(())));
     });
 }
 

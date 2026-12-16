@@ -24,19 +24,24 @@
         </div>
         <div>
           <div class="brand-title-row">
-            <h1 class="brand-title" data-i18n="wizTitle"></h1>
-            <span class="app-ver-tag" id="wiz-ver">v0.4.12</span>
+            <h1 class="brand-title" id="wiz-title" data-i18n="wizTitle"></h1>
+            <span class="app-ver-tag" id="wiz-ver">v0.4.13</span>
           </div>
-          <div class="brand-subtitle" data-i18n="wizSub"></div>
+          <div class="brand-subtitle" id="wiz-sub" data-i18n="wizSub"></div>
         </div>
-      </div>
-      <div class="seg" role="group" aria-label="Language">
-        <button class="seg-btn" data-lang="en" type="button">EN</button>
-        <button class="seg-btn" data-lang="vi" type="button">VI</button>
       </div>
     </div>
 
     <div class="wiz-body">
+      <div class="wiz-installed-card" id="wiz-installed-card" style="display:none;">
+        <div class="wiz-installed-info">
+          <div class="wiz-installed-title" id="wiz-installed-title"></div>
+          <div class="wiz-installed-path" id="wiz-installed-path"></div>
+        </div>
+        <button id="btn-wiz-open" class="btn btn-outline btn-sm" type="button" data-i18n="wizOpenExisting"></button>
+      </div>
+      <div id="wiz-ok-banner" class="wiz-ok-banner" style="display:none;" data-i18n="wizUninstalledMsg"></div>
+
       <div class="wiz-card">
         <label class="drawer-dir-label" for="wiz-dir-input" data-i18n="wizDirLbl"></label>
         <div class="drawer-dir-row">
@@ -74,7 +79,9 @@
     </div>
 
     <div class="wiz-foot">
-      <button id="btn-wiz-cancel" class="btn btn-outline" type="button" data-i18n="wizCancel"></button>
+      <button id="btn-wiz-uninstall" class="btn btn-danger-outline" type="button" style="display:none;" data-i18n="wizUninstallBtn"></button>
+      <span class="term-typo-spacer"></span>
+      <button id="btn-wiz-cancel" class="btn btn-outline" type="button"></button>
       <button id="btn-wiz-install" class="btn btn-cobalt" type="button">
         <span id="lbl-wiz-install"></span>
       </button>
@@ -89,16 +96,12 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.12</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.13</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
       <div class="topbar-actions">
         <button id="btn-self-update" class="btn btn-cobalt update-pill" type="button" style="display:none"></button>
-        <div class="seg" role="group" aria-label="Language">
-          <button class="seg-btn" id="lang-en" data-lang="en" type="button">EN</button>
-          <button class="seg-btn" id="lang-vi" data-lang="vi" type="button">VI</button>
-        </div>
         <div class="seg" role="group" aria-label="Theme">
           <button class="seg-btn" id="theme-light" data-theme-pick="light" type="button" data-i18n="themeLight"></button>
           <button class="seg-btn" id="theme-dark" data-theme-pick="dark" type="button" data-i18n="themeDark"></button>
@@ -127,6 +130,16 @@
         <div class="modal-head">
           <h2 id="settings-title" data-i18n="settings"></h2>
           <button id="btn-settings-close" class="btn btn-ghost" type="button" data-i18n="close"></button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
+            <div class="setting-name" data-i18n="setLang"></div>
+            <div class="setting-desc" data-i18n="setLangDesc"></div>
+          </div>
+          <div class="seg" role="group" aria-label="Language">
+            <button class="seg-btn" id="lang-en" data-lang="en" type="button">English</button>
+            <button class="seg-btn" id="lang-vi" data-lang="vi" type="button">Tiếng Việt</button>
+          </div>
         </div>
         <div class="setting-row">
           <div class="setting-text">
@@ -278,6 +291,8 @@
       rescan: 'Quét lại', settings: 'Cài đặt', close: 'Đóng',
       setWinget: 'Winget', setWingetDesc: 'Trình cài gói của Windows, được ưu tiên dùng khi cài phần mềm', setVersion: 'Phiên bản ứng dụng',
       setBaseDir: 'Thư mục cài đặt gốc',
+      setLang: 'Ngôn ngữ hiển thị',
+      setLangDesc: 'Mặc định Tiếng Anh; có thể chuyển sang Tiếng Việt bất cứ lúc nào',
       setMinimizeTray: 'Thu nhỏ xuống khay hệ thống',
       setMinimizeTrayDesc: 'Khi bấm nút đóng (X), giữ ứng dụng chạy ngầm dưới thanh tác vụ để mở nhanh',
       setAutoStart: 'Khởi động cùng Windows',
@@ -366,7 +381,16 @@
       wizOptAutoStart: 'Khởi động cùng Windows dưới khay hệ thống',
       wizCancel: 'Hủy',
       wizInstallBtn: 'Cài đặt',
-      wizInstallingBtn: 'Đang cài đặt...'
+      wizInstallingBtn: 'Đang cài đặt...',
+      wizManageTitle: 'Quản lý Laptop Setup',
+      wizManageSub: 'Ứng dụng đã cài trên máy — mở ngay, cài lại/đổi thư mục hoặc gỡ cài đặt',
+      wizInstalledBadge: '✔ Đã cài đặt ({ver})',
+      wizOpenExisting: 'Mở ứng dụng',
+      wizReinstallBtn: 'Cài lại / Cập nhật',
+      wizUninstallBtn: 'Gỡ cài đặt',
+      wizWorkingBtn: 'Đang xử lý...',
+      wizClose: 'Đóng',
+      wizUninstalledMsg: '✔ Đã gỡ cài đặt Laptop Setup khỏi máy. Bạn có thể đóng cửa sổ hoặc cài lại bên dưới.'
     },
     en: {
       subtitle: 'Click a row to set its install folder',
@@ -374,6 +398,8 @@
       rescan: 'Rescan', settings: 'Settings', close: 'Close',
       setWinget: 'Winget', setWingetDesc: 'Windows package manager, preferred when installing apps', setVersion: 'App version',
       setBaseDir: 'Base install folder',
+      setLang: 'Display language',
+      setLangDesc: 'Defaults to English; switch to Vietnamese anytime',
       setMinimizeTray: 'Minimize to system tray',
       setMinimizeTrayDesc: 'Keep running in the Windows system tray when closing the window',
       setAutoStart: 'Start with Windows',
@@ -462,11 +488,20 @@
       wizOptAutoStart: 'Start with Windows in system tray',
       wizCancel: 'Cancel',
       wizInstallBtn: 'Install',
-      wizInstallingBtn: 'Installing...'
+      wizInstallingBtn: 'Installing...',
+      wizManageTitle: 'Manage Laptop Setup',
+      wizManageSub: 'Already installed — open, reinstall/move, or uninstall',
+      wizInstalledBadge: '✔ Installed ({ver})',
+      wizOpenExisting: 'Open app',
+      wizReinstallBtn: 'Reinstall / Update',
+      wizUninstallBtn: 'Uninstall',
+      wizWorkingBtn: 'Working...',
+      wizClose: 'Close',
+      wizUninstalledMsg: '✔ Laptop Setup has been uninstalled from this PC. You can close this window or install it again below.'
     }
   };
 
-  let curLang = document.documentElement.lang === 'en' ? 'en' : 'vi';
+  let curLang = document.documentElement.lang === 'vi' ? 'vi' : 'en';
   let curTheme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 
   function T(key, vars) {
@@ -923,15 +958,40 @@
       }
       updateWizardSiblingHint();
       const wizBusy = !!s.wizard_installing;
+      const wizInstalled = !!s.wizard_installed;
+      document.getElementById('wiz-title').textContent = wizInstalled ? T('wizManageTitle') : T('wizTitle');
+      document.getElementById('wiz-sub').textContent = wizInstalled ? T('wizManageSub') : T('wizSub');
+
+      const instCard = document.getElementById('wiz-installed-card');
+      instCard.style.display = wizInstalled ? 'flex' : 'none';
+      if (wizInstalled) {
+        document.getElementById('wiz-installed-title').textContent = T('wizInstalledBadge', {
+          ver: 'v' + (s.wizard_installed_version || s.app_version || '')
+        });
+        document.getElementById('wiz-installed-path').textContent = s.wizard_installed_dir || '';
+      }
+      document.getElementById('btn-wiz-open').disabled = wizBusy;
+      document.getElementById('wiz-ok-banner').style.display = s.wizard_uninstalled_notice ? 'block' : 'none';
+
       if (wizInp) wizInp.disabled = wizBusy;
       document.getElementById('btn-wiz-browse').disabled = wizBusy;
       document.getElementById('wiz-chk-desktop').disabled = wizBusy;
       document.getElementById('wiz-chk-startmenu').disabled = wizBusy;
       document.getElementById('wiz-chk-autostart').disabled = wizBusy;
-      document.getElementById('btn-wiz-cancel').disabled = wizBusy;
+
+      const uninstBtn = document.getElementById('btn-wiz-uninstall');
+      uninstBtn.style.display = wizInstalled ? 'inline-flex' : 'none';
+      uninstBtn.disabled = wizBusy;
+
+      const cancelBtn = document.getElementById('btn-wiz-cancel');
+      cancelBtn.disabled = wizBusy;
+      cancelBtn.textContent = (wizInstalled || s.wizard_uninstalled_notice) ? T('wizClose') : T('wizCancel');
+
       const wizInstBtn = document.getElementById('btn-wiz-install');
       wizInstBtn.disabled = wizBusy;
-      document.getElementById('lbl-wiz-install').textContent = wizBusy ? T('wizInstallingBtn') : T('wizInstallBtn');
+      document.getElementById('lbl-wiz-install').textContent = wizBusy
+        ? T('wizWorkingBtn')
+        : (wizInstalled ? T('wizReinstallBtn') : T('wizInstallBtn'));
 
       const wizErr = document.getElementById('wiz-err');
       if (s.wizard_error) {
@@ -1562,6 +1622,12 @@
   });
   document.getElementById('btn-wiz-cancel').addEventListener('click', () => {
     send({ cmd: 'wizard_cancel' });
+  });
+  document.getElementById('btn-wiz-open').addEventListener('click', () => {
+    send({ cmd: 'wizard_open_existing' });
+  });
+  document.getElementById('btn-wiz-uninstall').addEventListener('click', () => {
+    send({ cmd: 'wizard_uninstall' });
   });
   document.getElementById('btn-wiz-install').addEventListener('click', () => {
     send({

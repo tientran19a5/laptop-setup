@@ -416,41 +416,8 @@ fn check_self_update_internal(bus: &EventBus, force: bool) {
                 bus.push(WorkerEvent::SelfUpdateAvailable {
                     remote_version: format!("v{}", r_ver),
                 });
-                return;
-            }
-            if local_sem > r_sem {
-                return;
             }
         }
-    }
-
-    // Step 3: Same semver — compare exact Git blob SHA-1 once per new commit
-    let Ok(cur_exe) = std::env::current_exe() else {
-        return;
-    };
-    let Ok(local_bytes) = fs::read(&cur_exe) else {
-        return;
-    };
-    let local_sha = git_blob_sha1_hex(&local_bytes);
-
-    let Some(remote_sha) = fetch_remote_exe_blob_sha(git_ref) else {
-        return;
-    };
-    if let Ok(mut guard) = cache().lock() {
-        guard.expected_exe_blob_sha = Some(remote_sha.clone());
-    }
-    if !remote_sha.eq_ignore_ascii_case(&local_sha) {
-        let label = remote_ver
-            .map(|v| crate::tr!("v{} (build mới)", "v{} (new build)", v))
-            .unwrap_or_else(|| crate::tr!("bản mới nhất", "latest"));
-        bus.push(WorkerEvent::Log(crate::tr!(
-            "✨ Đã có bản build Laptop Setup mới trên GitHub ({})",
-            "✨ A new Laptop Setup build is available on GitHub ({})",
-            label
-        )));
-        bus.push(WorkerEvent::SelfUpdateAvailable {
-            remote_version: label,
-        });
     }
 }
 

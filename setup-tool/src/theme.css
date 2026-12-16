@@ -1884,3 +1884,54 @@ html, body {
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
+
+.wiz-installed-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+
+.wiz-installed-info {
+  min-width: 0;
+}
+
+.wiz-installed-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ok-fg);
+}
+
+.wiz-installed-path {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.wiz-ok-banner {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--emerald-bg);
+  border: 1px solid var(--emerald-border);
+  color: var(--ok-fg);
+  font-size: 12.5px;
+}
+
+.btn-danger-outline {
+  background: transparent;
+  border-color: var(--rose-border);
+  color: var(--err-fg);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: var(--rose-bg);
+  border-color: var(--rose);
+}

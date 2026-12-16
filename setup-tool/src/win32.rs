@@ -37,6 +37,8 @@ pub const FOS_PATHMUSTEXIST: DWORD = 0x0000_0800;
 pub const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
 pub const STD_OUTPUT_HANDLE: DWORD = 0xFFFF_FFF5;
 pub const ATTACH_PARENT_PROCESS: DWORD = 0xFFFF_FFFF;
+pub const CSIDL_PROGRAMS: i32 = 0x0002;
+pub const CSIDL_DESKTOPDIRECTORY: i32 = 0x0010;
 
 pub const CF_UNICODETEXT: UINT = 13;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
@@ -195,6 +197,13 @@ extern "system" {
 extern "system" {
     pub fn SHBrowseForFolderW(lpbi: *mut BROWSEINFOW) -> *mut c_void;
     pub fn SHGetPathFromIDListW(pidl: *const c_void, pszPath: *mut u16) -> BOOL;
+    pub fn SHGetFolderPathW(
+        hwnd: HWND,
+        csidl: i32,
+        hToken: *mut c_void,
+        dwFlags: DWORD,
+        pszPath: *mut u16,
+    ) -> i32;
     pub fn ShellExecuteW(
         hwnd: HWND,
         lpOperation: *const u16,
@@ -927,6 +936,141 @@ pub fn read_exe_file_version(path: &std::path::Path) -> Option<String> {
     }
 }
 
+pub fn get_special_folder_path(csidl: i32) -> Option<std::path::PathBuf> {
+    let mut buf = [0u16; 260];
+    let hr = unsafe { SHGetFolderPathW(null_mut(), csidl, null_mut(), 0, buf.as_mut_ptr()) };
+    if hr != 0 {
+        return None;
+    }
+    let path_str = from_wide(&buf);
+    if path_str.trim().is_empty() {
+        None
+    } else {
+        Some(std::path::PathBuf::from(path_str))
+    }
+}
+
+const CLSID_SHELL_LINK: GUID = GUID {
+    data1: 0x0002_1401,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+
+const IID_I_SHELL_LINK_W: GUID = GUID {
+    data1: 0x0002_14F9,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+
+const IID_I_PERSIST_FILE: GUID = GUID {
+    data1: 0x0000_010B,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+
+#[repr(C)]
+struct IShellLinkWVtbl {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    _get_path: *const c_void,
+    _get_id_list: *const c_void,
+    _set_id_list: *const c_void,
+    _get_description: *const c_void,
+    set_description: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+    _get_working_directory: *const c_void,
+    set_working_directory: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+    _get_arguments: *const c_void,
+    _set_arguments: *const c_void,
+    _get_hotkey: *const c_void,
+    _set_hotkey: *const c_void,
+    _get_show_cmd: *const c_void,
+    _set_show_cmd: *const c_void,
+    _get_icon_location: *const c_void,
+    set_icon_location: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32,
+    _set_relative_path: *const c_void,
+    _resolve: *const c_void,
+    set_path: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+}
+
+#[repr(C)]
+struct IPersistFileVtbl {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    _get_class_id: *const c_void,
+    _is_dirty: *const c_void,
+    _load: *const c_void,
+    save: unsafe extern "system" fn(*mut c_void, *const u16, BOOL) -> i32,
+}
+
+/// Creates a Windows `.lnk` shortcut natively via COM (`IShellLinkW` + `IPersistFile`).
+pub fn create_shell_shortcut(
+    lnk_path: &std::path::Path,
+    target_exe: &std::path::Path,
+    working_dir: &std::path::Path,
+    description: &str,
+) -> Result<(), String> {
+    const RPC_E_CHANGED_MODE: i32 = -2_147_417_850;
+    unsafe {
+        let hr_init = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
+        if hr_init < 0 && hr_init != RPC_E_CHANGED_MODE {
+            return Err(format!("CoInitializeEx failed (0x{:08X})", hr_init as u32));
+        }
+
+        let mut sl_ptr: *mut c_void = null_mut();
+        let hr_create = CoCreateInstance(
+            &CLSID_SHELL_LINK,
+            null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_I_SHELL_LINK_W,
+            &mut sl_ptr,
+        );
+        if hr_create < 0 || sl_ptr.is_null() {
+            if hr_init >= 0 {
+                CoUninitialize();
+            }
+            return Err(format!("CoCreateInstance(ShellLink) failed (0x{:08X})", hr_create as u32));
+        }
+
+        let sl_vtbl = &*(*(sl_ptr as *const *const IShellLinkWVtbl));
+        let target_w = to_wide(&target_exe.to_string_lossy());
+        let wd_w = to_wide(&working_dir.to_string_lossy());
+        let desc_w = to_wide(description);
+        let lnk_w = to_wide(&lnk_path.to_string_lossy());
+
+        let _ = (sl_vtbl.set_path)(sl_ptr, target_w.as_ptr());
+        let _ = (sl_vtbl.set_working_directory)(sl_ptr, wd_w.as_ptr());
+        let _ = (sl_vtbl.set_icon_location)(sl_ptr, target_w.as_ptr(), 0);
+        let _ = (sl_vtbl.set_description)(sl_ptr, desc_w.as_ptr());
+
+        let mut pf_ptr: *mut c_void = null_mut();
+        let hr_qi = (sl_vtbl.query_interface)(sl_ptr, &IID_I_PERSIST_FILE, &mut pf_ptr);
+        let hr_save = if hr_qi >= 0 && !pf_ptr.is_null() {
+            let pf_vtbl = &*(*(pf_ptr as *const *const IPersistFileVtbl));
+            let res = (pf_vtbl.save)(pf_ptr, lnk_w.as_ptr(), 1);
+            (pf_vtbl.release)(pf_ptr);
+            res
+        } else {
+            hr_qi
+        };
+
+        (sl_vtbl.release)(sl_ptr);
+        if hr_init >= 0 {
+            CoUninitialize();
+        }
+
+        if hr_save >= 0 && lnk_path.is_file() {
+            Ok(())
+        } else {
+            Err(format!("IPersistFile::Save failed (0x{:08X})", hr_save as u32))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -981,5 +1125,18 @@ mod tests {
             parse_appx_version_from_full_name("Microsoft.PowerShell_neutral_~_8wekyb3d8bbwe"),
             None
         );
+    }
+
+    #[test]
+    fn test_create_shell_shortcut_writes_valid_lnk_file() {
+        let lnk = std::env::temp_dir().join(format!("laptop-setup-lnk-{}.lnk", std::process::id()));
+        let _ = std::fs::remove_file(&lnk);
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.parent().unwrap();
+        create_shell_shortcut(&lnk, &exe, dir, "Laptop Setup Test").unwrap();
+        let bytes = std::fs::read(&lnk).unwrap();
+        let _ = std::fs::remove_file(&lnk);
+        assert!(bytes.len() > 20);
+        assert_eq!(&bytes[..4], &[0x4C, 0x00, 0x00, 0x00]);
     }
 }

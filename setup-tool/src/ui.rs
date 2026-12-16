@@ -150,6 +150,8 @@ enum IpcCommand {
         auto_start: bool,
     },
     WizardCancel,
+    WizardOpenExisting,
+    WizardUninstall,
     InstallWinget,
     SetPrefs {
         lang: Option<String>,
@@ -228,6 +230,10 @@ struct DashboardPayload<'a> {
     wizard_step: Option<&'a str>,
     wizard_percent: u8,
     wizard_error: Option<&'a str>,
+    wizard_installed: bool,
+    wizard_installed_dir: Option<&'a str>,
+    wizard_installed_version: Option<&'a str>,
+    wizard_uninstalled_notice: bool,
     apps: Vec<AppCardPayload<'a>>,
     logs: Vec<&'a str>,
     log_seq: u64,
@@ -276,6 +282,10 @@ struct AppController {
     wizard_step: Option<String>,
     wizard_percent: u8,
     wizard_error: Option<String>,
+    wizard_installed: bool,
+    wizard_installed_dir: Option<String>,
+    wizard_installed_version: Option<String>,
+    wizard_uninstalled_notice: bool,
     logs: VecDeque<String>,
     log_seq: u64,
     bus: EventBus,
@@ -315,6 +325,7 @@ impl AppController {
             })
             .collect();
 
+        let existing_install = crate::self_install::detect_existing_installation();
         let ctrl = Self {
             lang: lang.to_string(),
             theme: theme.to_string(),
@@ -350,6 +361,10 @@ impl AppController {
             wizard_step: None,
             wizard_percent: 0,
             wizard_error: None,
+            wizard_installed: existing_install.is_some(),
+            wizard_installed_dir: existing_install.as_ref().map(|i| i.install_dir.clone()),
+            wizard_installed_version: existing_install.map(|i| i.version),
+            wizard_uninstalled_notice: false,
             logs,
             log_seq: 1,
             bus,
@@ -803,6 +818,22 @@ impl AppController {
                     }
                     dirty = true;
                 }
+                WorkerEvent::WizardUninstalled(res) => {
+                    self.wizard_installing = false;
+                    match res {
+                        Ok(()) => {
+                            self.wizard_installed = false;
+                            self.wizard_installed_dir = None;
+                            self.wizard_installed_version = None;
+                            self.wizard_uninstalled_notice = true;
+                            self.wizard_error = None;
+                        }
+                        Err(err) => {
+                            self.wizard_error = Some(err);
+                        }
+                    }
+                    dirty = true;
+                }
             }
         }
         if hints_dirty {
@@ -926,6 +957,10 @@ impl AppController {
             wizard_step: self.wizard_step.as_deref(),
             wizard_percent: self.wizard_percent,
             wizard_error: self.wizard_error.as_deref(),
+            wizard_installed: self.wizard_installed,
+            wizard_installed_dir: self.wizard_installed_dir.as_deref(),
+            wizard_installed_version: self.wizard_installed_version.as_deref(),
+            wizard_uninstalled_notice: self.wizard_uninstalled_notice,
             apps: app_cards,
             logs: self.logs.iter().map(|s| s.as_str()).collect(),
             log_seq: self.log_seq,
@@ -1054,7 +1089,11 @@ fn build_tray_state(controller: &AppController) -> crate::tray::TrayMenuState {
 
 pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
     let mut prefs = crate::i18n::load_prefs();
-    let lang = crate::i18n::resolve_lang(&prefs);
+    let lang = if setup_mode {
+        "en"
+    } else {
+        crate::i18n::resolve_lang(&prefs)
+    };
     crate::i18n::set_english(lang == "en");
     let saved_theme = prefs
         .theme
@@ -1087,8 +1126,8 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
         .with_visible(false);
     if setup_mode {
         builder = builder
-            .with_inner_size(LogicalSize::new(560.0, 470.0))
-            .with_min_inner_size(LogicalSize::new(520.0, 440.0))
+            .with_inner_size(LogicalSize::new(580.0, 525.0))
+            .with_min_inner_size(LogicalSize::new(540.0, 490.0))
             .with_resizable(false);
     } else {
         builder = builder
@@ -1781,7 +1820,11 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                 crate::i18n::set_english(l == "en");
                                 controller.lang = l.to_string();
                                 prefs.lang = Some(l.to_string());
-                                window.set_title(&window_title());
+                                window.set_title(&if setup_mode {
+                                    crate::tr!("Cài đặt Laptop Setup", "Laptop Setup Installer")
+                                } else {
+                                    window_title()
+                                });
                                 if let Some(ref th) = tray_handle {
                                     th.update_state(build_tray_state(&controller));
                                 }
@@ -1845,6 +1888,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                 controller.wizard_dir = install_dir.clone();
                                 controller.wizard_installing = true;
                                 controller.wizard_error = None;
+                                controller.wizard_uninstalled_notice = false;
                                 controller.wizard_percent = 5;
                                 crate::self_install::run_wizard_install_async(
                                     crate::self_install::WizardInstallOptions {
@@ -1866,6 +1910,28 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                     let _ = std::fs::remove_dir_all(dir);
                                 }
                                 *control_flow = ControlFlow::Exit;
+                            }
+                        }
+                        IpcCommand::WizardOpenExisting => {
+                            if crate::self_install::launch_existing_installation() {
+                                if let Some(ref dir) = temp_cleanup_dir {
+                                    let _ = std::fs::remove_dir_all(dir);
+                                }
+                                *control_flow = ControlFlow::Exit;
+                            }
+                        }
+                        IpcCommand::WizardUninstall => {
+                            if !controller.wizard_installing {
+                                controller.wizard_installing = true;
+                                controller.wizard_error = None;
+                                controller.wizard_uninstalled_notice = false;
+                                controller.wizard_percent = 10;
+                                crate::self_install::run_wizard_uninstall_async(
+                                    controller.bus.clone(),
+                                );
+                                let json = controller.to_json();
+                                let _ = webview
+                                    .evaluate_script(&format!("window.__applyState({});", json));
                             }
                         }
                         IpcCommand::InstallWinget => {

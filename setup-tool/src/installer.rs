@@ -58,6 +58,7 @@ pub enum WorkerEvent {
         percent: u8,
     },
     WizardFinished(Result<(), String>),
+    WizardUninstalled(Result<(), String>),
 }
 
 #[derive(Clone, Default)]

@@ -91,16 +91,13 @@ pub fn normalize_theme(value: &str) -> Option<&'static str> {
     }
 }
 
-/// Saved language if valid, otherwise the Windows display language (Vietnamese -> `vi`, anything else -> `en`).
+/// Saved language if valid, otherwise defaults to English (`en`) unless changed in app Settings.
 pub fn resolve_lang(prefs: &Prefs) -> &'static str {
-    if let Some(saved) = prefs.lang.as_deref().and_then(normalize_lang) {
-        return saved;
-    }
-    if crate::win32::system_locale_is_vietnamese() {
-        "vi"
-    } else {
-        "en"
-    }
+    prefs
+        .lang
+        .as_deref()
+        .and_then(normalize_lang)
+        .unwrap_or("en")
 }
 
 pub fn resolve_minimize_to_tray(prefs: &Prefs) -> bool {
