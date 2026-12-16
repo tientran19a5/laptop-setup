@@ -1,1 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1.5" y="3" width="21" height="18" rx="3" fill="#27272A"/><rect x="1.5" y="3" width="21" height="4.2" rx="2" fill="#3F3F46"/><path d="M2 7.2h20" stroke="#52525B" stroke-width="0.8"/><path d="M5.5 11.2 9 14l-3.5 2.8" fill="none" stroke="#33D097" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.2 16.8h5.3" stroke="#FAFAFA" stroke-width="2" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" overflow="visible">
+<defs>
+<linearGradient id="terminal-glass-g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="24">
+<stop offset="0" stop-color="#34d399" stop-opacity="0.78"/>
+<stop offset="1" stop-color="#34d399" stop-opacity="0.36"/>
+</linearGradient>
+<linearGradient id="terminal-glass-ge" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="24">
+<stop offset="0" stop-color="currentColor" stop-opacity="1"/>
+<stop offset="1" stop-color="currentColor" stop-opacity="0.12"/>
+</linearGradient>
+<linearGradient id="terminal-glass-gr" gradientUnits="userSpaceOnUse" x1="2.5" y1="4" x2="21.5" y2="20">
+<stop offset="0.25" stop-color="#fff"/>
+<stop offset="1" stop-color="#9d9d9d"/>
+</linearGradient>
+<mask id="terminal-glass-gs" maskUnits="userSpaceOnUse" x="-2" y="-2" width="28" height="28">
+<rect x="-2" y="-2" width="28" height="28" fill="url(#terminal-glass-gr)"/>
+</mask>
+<mask id="terminal-glass-gm" maskUnits="userSpaceOnUse" x="-2" y="-2" width="28" height="28">
+<path d="M6 4L18 4A3.5 3.5 0 0 1 21.5 7.5L21.5 16.5A3.5 3.5 0 0 1 18 20L6 20A3.5 3.5 0 0 1 2.5 16.5L2.5 7.5A3.5 3.5 0 0 1 6 4Z" fill="none" stroke="#fff" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"/>
+</mask>
+<mask id="terminal-glass-gp" maskUnits="userSpaceOnUse" x="-2" y="-2" width="28" height="28">
+<rect x="-2" y="-2" width="28" height="28" fill="#fff"/>
+<path d="M6.5 9L9.161 11.281A0.947 0.947 0 0 1 9.161 12.719L6.5 15" fill="none" stroke="#000" stroke-opacity="0.92" stroke-width="1.47" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 15.5L17.5 15.5" fill="none" stroke="#000" stroke-opacity="0.92" stroke-width="1.47" stroke-linecap="round" stroke-linejoin="round"/>
+</mask>
+<mask id="terminal-glass-go" maskUnits="userSpaceOnUse" x="-2" y="-2" width="28" height="28">
+<rect x="-2" y="-2" width="28" height="28" fill="#fff"/>
+<path d="M6 4L18 4A3.5 3.5 0 0 1 21.5 7.5L21.5 16.5A3.5 3.5 0 0 1 18 20L6 20A3.5 3.5 0 0 1 2.5 16.5L2.5 7.5A3.5 3.5 0 0 1 6 4Z" fill="#000"/>
+</mask>
+</defs>
+<g mask="url(#terminal-glass-gp)">
+<g mask="url(#terminal-glass-gs)">
+<path d="M6 4L18 4A3.5 3.5 0 0 1 21.5 7.5L21.5 16.5A3.5 3.5 0 0 1 18 20L6 20A3.5 3.5 0 0 1 2.5 16.5L2.5 7.5A3.5 3.5 0 0 1 6 4Z" fill="url(#terminal-glass-g)" stroke="none"/>
+</g>
+</g>
+<path d="M6.5 9L9.161 11.281A0.947 0.947 0 0 1 9.161 12.719L6.5 15" fill="none" stroke="url(#terminal-glass-ge)" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round" mask="url(#terminal-glass-go)"/>
+<path d="M12 15.5L17.5 15.5" fill="none" stroke="url(#terminal-glass-ge)" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round" mask="url(#terminal-glass-go)"/>
+<rect x="-2" y="-2" width="28" height="28" fill="url(#terminal-glass-ge)" mask="url(#terminal-glass-gm)"/>
+</svg>
