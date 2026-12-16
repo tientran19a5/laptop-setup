@@ -66,8 +66,14 @@ pub fn is_running_from_installed() -> bool {
     let (Ok(cur), Some(target)) = (std::env::current_exe(), installed_exe_path()) else {
         return false;
     };
-    cur.to_string_lossy()
-        .eq_ignore_ascii_case(&target.to_string_lossy())
+    if let (Ok(c1), Ok(c2)) = (fs::canonicalize(&cur), fs::canonicalize(&target)) {
+        return c1 == c2;
+    }
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy();
+        s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+    };
+    norm(&cur).eq_ignore_ascii_case(&norm(&target))
 }
 
 fn reg_write_sz(hkey: HKEY, name: &str, value: &str) -> bool {
@@ -234,7 +240,7 @@ fn remove_shortcuts() {
         .output();
 }
 
-pub fn install_to_pc() -> Result<PathBuf, String> {
+pub fn install_binary_and_registry_fast() -> Result<PathBuf, String> {
     let dir = install_dir().ok_or_else(|| {
         crate::tr!(
             "Không tìm thấy thư mục %LOCALAPPDATA%.",
@@ -275,7 +281,6 @@ pub fn install_to_pc() -> Result<PathBuf, String> {
         })?;
     }
 
-    create_shortcuts(&target_exe, &dir)?;
     write_uninstall_entry(&dir, &target_exe)?;
 
     if crate::tray::is_auto_start_enabled() {
@@ -283,6 +288,26 @@ pub fn install_to_pc() -> Result<PathBuf, String> {
     }
 
     Ok(target_exe)
+}
+
+pub fn install_to_pc() -> Result<PathBuf, String> {
+    let target_exe = install_binary_and_registry_fast()?;
+    if let Some(dir) = install_dir() {
+        create_shortcuts(&target_exe, &dir)?;
+    }
+    Ok(target_exe)
+}
+
+pub fn ensure_shortcuts_async() {
+    let (Some(dir), Some(exe)) = (install_dir(), installed_exe_path()) else {
+        return;
+    };
+    if !exe.is_file() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _ = create_shortcuts(&exe, &dir);
+    });
 }
 
 pub fn capture_launch_dir_if_external() -> Option<String> {
@@ -324,7 +349,7 @@ pub fn auto_install_and_relaunch() -> bool {
     crate::tray::request_existing_exit();
     let mut installed_exe = None;
     for attempt in 0..8 {
-        match install_to_pc() {
+        match install_binary_and_registry_fast() {
             Ok(exe) => {
                 installed_exe = Some(exe);
                 break;

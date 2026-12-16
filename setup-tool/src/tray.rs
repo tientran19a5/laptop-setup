@@ -33,6 +33,8 @@ const WM_RBUTTONUP: UINT = 0x0205;
 const WM_APP: UINT = 0x8000;
 const WM_TRAYICON: UINT = WM_APP + 1;
 const WM_SHOW_EXISTING: UINT = WM_APP + 2;
+const WM_EXIT_APP: UINT = WM_APP + 3;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const WS_OVERLAPPED: DWORD = 0x0000_0000;
 const GWLP_USERDATA: i32 = -21;
@@ -487,6 +489,10 @@ unsafe extern "system" fn tray_wnd_proc(
                 (ctx.on_action)(TrayAction::ShowWindow);
                 return 0;
             }
+            WM_EXIT_APP => {
+                (ctx.on_action)(TrayAction::Exit);
+                return 0;
+            }
             WM_CLOSE => {
                 remove_tray_icon(hwnd);
                 if !ctx.hicon.is_null() {
@@ -522,6 +528,17 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
+fn force_kill_other_instances() -> bool {
+    use std::os::windows::process::CommandExt;
+    let filter = format!("PID ne {}", std::process::id());
+    std::process::Command::new("taskkill.exe")
+        .args(["/F", "/FI", &filter, "/IM", "Laptop Setup.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 pub fn acquire_single_instance(wait_for_restart: bool) -> Option<SingleInstanceGuard> {
     let mutex_w = to_wide(SINGLE_INSTANCE_MUTEX);
     let max_tries = if wait_for_restart { 20 } else { 1 };
@@ -544,12 +561,35 @@ pub fn acquire_single_instance(wait_for_restart: bool) -> Option<SingleInstanceG
 
     if !wait_for_restart {
         let class_w = to_wide(TRAY_CLASS_NAME);
-        let existing = unsafe { FindWindowW(class_w.as_ptr(), null()) };
+        let mut existing = null_mut();
+        for _ in 0..5 {
+            existing = unsafe { FindWindowW(class_w.as_ptr(), null()) };
+            if !existing.is_null() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        }
         if !existing.is_null() {
             unsafe {
                 PostMessageW(existing, WM_SHOW_EXISTING, 0, 0);
             }
+            return None;
         }
+
+        // An orphaned/zombie instance holds the mutex without a tray window: clear it and recover.
+        if force_kill_other_instances() {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
+        let handle = unsafe { CreateMutexW(null(), 0, mutex_w.as_ptr()) };
+        if !handle.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            return Some(SingleInstanceGuard(handle as isize));
+        }
+        if !handle.is_null() {
+            unsafe {
+                CloseHandle(handle);
+            }
+        }
+        return Some(SingleInstanceGuard(0));
     }
     None
 }
@@ -623,8 +663,17 @@ pub fn request_existing_exit() {
     let existing = unsafe { FindWindowW(class_w.as_ptr(), null()) };
     if !existing.is_null() {
         unsafe {
-            PostMessageW(existing, WM_CLOSE, 0, 0);
+            PostMessageW(existing, WM_EXIT_APP, 0, 0);
         }
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if unsafe { FindWindowW(class_w.as_ptr(), null()) }.is_null() {
+                break;
+            }
+        }
+    }
+    if force_kill_other_instances() {
+        std::thread::sleep(std::time::Duration::from_millis(80));
     }
 }
 
