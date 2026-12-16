@@ -24,7 +24,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.4</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.5</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -802,6 +802,7 @@
 
         const gitSaveBtn = document.getElementById('btn-git-save');
         gitSaveBtn.style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
+        gitSaveBtn.className = 'btn btn-sm ' + (gitDirty || (!liveName && !liveEmail) ? 'btn-cobalt' : 'btn-outline');
         gitSaveBtn.disabled = gitLocked || (!gitDirty && (!!liveName || !!liveEmail)) || (!curName && !curEmail);
         gitSaveBtn.textContent = s.git_config_saving ? T('gitSavingBtn') : T('gitSaveBtn');
 
@@ -812,7 +813,7 @@
         const hintEl = document.getElementById('git-cfg-hint');
         if (a.status_kind === 'installed') {
           if (flashActive) {
-            hintEl.className = 'drawer-git-hint ok';
+            hintEl.className = 'drawer-git-hint saved';
             hintEl.textContent = T('gitSavedBadge');
           } else if (gitDirty) {
             hintEl.className = 'drawer-git-hint warn';
@@ -872,7 +873,7 @@
         const setBadge = (elId, ok, label) => {
           const el = document.getElementById(elId);
           el.className = 'term-badge ' + (ok ? 'ok' : 'warn');
-          el.textContent = (ok ? '✔ ' : '○ ') + label;
+          el.innerHTML = (ok ? '<span class="term-badge-chk">✔</span> ' : '○ ') + escapeHtml(label);
         };
         setBadge('term-b-pwsh', pwshInstalled, T('termBadgePwsh'));
         setBadge('term-b-starship', starshipInstalled && !!s.terminal_starship_ok, T('termBadgeStarship'));
@@ -882,7 +883,7 @@
 
         const tHintEl = document.getElementById('term-cfg-hint');
         if (termFlash) {
-          tHintEl.className = 'drawer-git-hint ok';
+          tHintEl.className = 'drawer-git-hint saved';
           tHintEl.textContent = T('termSavedBadge');
         } else if (a.status_kind === 'installed') {
           tHintEl.className = termReady ? 'drawer-git-hint ok' : 'drawer-git-hint warn';
@@ -892,7 +893,10 @@
           tHintEl.textContent = T('termAutoApplyHint');
         }
 
+        const liveTermDir = (s.terminal_starting_dir || '').trim();
+        const termDirty = curTermDir.toLowerCase() !== liveTermDir.toLowerCase();
         const applyBtn = document.getElementById('btn-term-apply');
+        applyBtn.className = 'btn btn-sm ' + (!termReady || termDirty ? 'btn-cobalt' : 'btn-outline');
         applyBtn.disabled = termLocked;
         applyBtn.textContent = s.terminal_saving ? T('termApplyingBtn') : T('termApplyBtn');
 

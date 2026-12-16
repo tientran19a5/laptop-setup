@@ -2,9 +2,9 @@
   --bg-canvas: #09090b;
   --bg-surface: #111114;
   --bg-elevated: #18181b;
-  --bg-hover: #18181d;
-  --bg-expanded: #131c19;
-  --bg-expanded-hover: #182621;
+  --bg-hover: #18181c;
+  --bg-expanded: #15161a;
+  --bg-expanded-hover: #1d1e24;
   --bg-inset: #0c0c0f;
   --border: #27272a;
   --border-subtle: #1f1f23;
@@ -54,9 +54,9 @@
   --bg-canvas: #fafafa;
   --bg-surface: #ffffff;
   --bg-elevated: #f4f4f5;
-  --bg-hover: #f3f5f8;
-  --bg-expanded: #edf7f3;
-  --bg-expanded-hover: #e1f1eb;
+  --bg-hover: #f4f4f5;
+  --bg-expanded: #f6f7f9;
+  --bg-expanded-hover: #eaecf0;
   --bg-inset: #f4f4f5;
   --border: #e4e4e7;
   --border-subtle: #ececef;
@@ -90,7 +90,7 @@
   --bg-thead: #eef1f6;
   --thead-border: #cbd5e1;
   --thead-fg: #334155;
-  --bg-drawer: #f8fafc;
+  --bg-drawer: #ffffff;
   color-scheme: light;
 }
 
@@ -598,7 +598,7 @@ html, body {
 
 .row-item.expanded {
   background: var(--bg-expanded);
-  border-bottom-color: var(--emerald-border);
+  border-bottom-color: var(--border-strong);
 }
 
 .row-item.expanded::before {
@@ -863,7 +863,8 @@ html, body {
 
 .row-item.expanded .row-drawer {
   display: flex;
-  border-color: var(--emerald-border);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 
 .drawer-desc-row {
@@ -893,7 +894,7 @@ html, body {
 .telemetry-strip {
   display: grid;
   grid-template-columns: 125px 155px 1fr;
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
   border: 1px solid var(--border);
   border-radius: 7px;
   overflow: hidden;
@@ -1299,7 +1300,7 @@ html, body {
 }
 
 .git-id-sub.ok {
-  color: var(--ok-fg);
+  color: var(--ink-secondary);
 }
 
 .git-id-sub.warn {
@@ -1334,7 +1335,12 @@ html, body {
 }
 
 .drawer-git-hint.ok {
+  color: var(--ink-muted);
+}
+
+.drawer-git-hint.saved {
   color: var(--ok-fg);
+  font-weight: 500;
 }
 
 .drawer-git-hint.warn {
@@ -1398,9 +1404,14 @@ html, body {
 }
 
 .term-badge.ok {
-  color: var(--ok-fg);
-  background: var(--emerald-bg);
-  border-color: var(--emerald-border);
+  color: var(--ink-secondary);
+  background: var(--bg-elevated);
+  border-color: var(--border);
+}
+
+.term-badge-chk {
+  color: var(--emerald);
+  font-weight: 700;
 }
 
 .term-badge.warn {
