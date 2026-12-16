@@ -36,6 +36,12 @@ pub struct Prefs {
     pub git_user_email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_starting_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_font_size: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_line_height: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_apps: Vec<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -147,10 +153,14 @@ mod tests {
             git_user_name: Some("Trần Tiến".into()),
             git_user_email: Some("tien@example.com".into()),
             terminal_starting_dir: Some(r"%USERPROFILE%\dev".into()),
+            terminal_font_size: Some(11),
+            terminal_line_height: Some("1.35".into()),
+            pinned_apps: vec!["vscode".into(), "terminal".into()],
         };
         let json = serde_json::to_string(&populated).unwrap();
         let back: Prefs = serde_json::from_str(&json).unwrap();
         assert_eq!(back.git_user_name.as_deref(), Some("Trần Tiến"));
         assert_eq!(back.git_user_email.as_deref(), Some("tien@example.com"));
+        assert_eq!(back.pinned_apps, vec!["vscode", "terminal"]);
     }
 }

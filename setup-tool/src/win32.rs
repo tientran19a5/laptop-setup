@@ -758,6 +758,28 @@ pub fn open_folder_in_explorer(path: &str) {
     }
 }
 
+/// Launches an executable or App Execution Alias (e.g. `wt.exe`, `pwsh.exe`) via `ShellExecuteW`.
+pub fn launch_executable(target: &str, working_dir: Option<&str>) -> bool {
+    let verb = to_wide("open");
+    let file = to_wide(target);
+    let dir_w = working_dir
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(to_wide);
+    let dir_ptr = dir_w.as_ref().map_or(null(), |v| v.as_ptr());
+    let res = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            null(),
+            dir_ptr,
+            SW_SHOW,
+        )
+    };
+    (res as usize) > 32
+}
+
 pub fn copy_to_clipboard(text: &str) -> bool {
     let wide = to_wide(text);
     let byte_len = wide.len() * 2;

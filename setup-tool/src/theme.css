@@ -460,6 +460,21 @@ html, body {
   background: var(--rose);
 }
 
+/* Table row status: clean colored text without bulky pill box or dot */
+.row-summary .chip {
+  height: auto;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.row-summary .chip-dot {
+  display: none;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;
@@ -554,7 +569,7 @@ html, body {
 
 .table-head {
   display: grid;
-  grid-template-columns: 36px 240px 1fr 132px 136px;
+  grid-template-columns: 36px 240px 1fr 120px 156px;
   align-items: center;
   gap: 10px;
   height: 38px;
@@ -615,7 +630,7 @@ html, body {
 
 .row-summary {
   display: grid;
-  grid-template-columns: 36px 240px 1fr 132px 136px;
+  grid-template-columns: 36px 240px 1fr 120px 156px;
   align-items: center;
   gap: 10px;
   min-height: 52px;
@@ -1418,4 +1433,154 @@ html, body {
   color: var(--warn-fg);
   background: var(--amber-bg);
   border-color: var(--amber-border);
+}
+
+.term-typo-row {
+  gap: 14px;
+}
+
+.term-typo-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.term-num-input {
+  flex: 0 0 74px;
+  width: 74px;
+  text-align: center;
+  padding: 0 6px;
+}
+
+.term-typo-spacer {
+  flex: 1;
+}
+
+/* Quick-Launch Pinned Bar */
+.pinned-bar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.pinned-bar.has-items {
+  display: flex;
+}
+
+.pinned-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+.pinned-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.pinned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.pinned-chip:hover:not(.disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.pinned-chip.disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pinned-chip .app-logo-img {
+  width: 15px;
+  height: 15px;
+}
+
+.pinned-unpin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  margin-left: 2px;
+}
+
+.pinned-unpin:hover {
+  background: var(--border);
+  color: var(--ink);
+}
+
+/* Row quick actions (Pin + Open/Install) */
+.quick-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.btn-pin:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  color: var(--ink);
+}
+
+.btn-pin.pinned {
+  color: var(--cobalt);
+  background: var(--bg-elevated);
+  border-color: var(--border);
+}
+
+:root:not([data-theme="light"]) .btn-pin.pinned {
+  color: var(--cobalt-bright);
 }

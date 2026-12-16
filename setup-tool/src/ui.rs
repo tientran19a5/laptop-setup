@@ -7,7 +7,8 @@ use crate::installer::{
 };
 use crate::terminal_setup::{
     resolve_pwsh_profile_path, resolve_wt_settings_path, validate_starting_dir,
-    TerminalSetupStatus, DEFAULT_DEV_DIR,
+    validate_terminal_typography, TerminalSetupStatus, DEFAULT_DEV_DIR, DEFAULT_FONT_SIZE,
+    DEFAULT_LINE_HEIGHT,
 };
 use crate::updater::{
     check_self_update_async, perform_self_update_async, start_background_update_watcher,
@@ -15,7 +16,7 @@ use crate::updater::{
 };
 use crate::win32::{
     ask_install_webview2, browse_for_folder, copy_to_clipboard, is_webview2_installed,
-    open_folder_in_explorer,
+    launch_executable, open_folder_in_explorer,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -87,6 +88,10 @@ enum IpcCommand {
         git_user_email: Option<String>,
         #[serde(default)]
         terminal_starting_dir: Option<String>,
+        #[serde(default)]
+        terminal_font_size: Option<String>,
+        #[serde(default)]
+        terminal_line_height: Option<String>,
     },
     InstallBatch {
         targets: Vec<BatchInstallTarget>,
@@ -96,6 +101,10 @@ enum IpcCommand {
         git_user_email: Option<String>,
         #[serde(default)]
         terminal_starting_dir: Option<String>,
+        #[serde(default)]
+        terminal_font_size: Option<String>,
+        #[serde(default)]
+        terminal_line_height: Option<String>,
     },
     SaveGitConfig {
         user_name: String,
@@ -107,12 +116,26 @@ enum IpcCommand {
     },
     SetTerminalDraft {
         starting_dir: String,
+        #[serde(default)]
+        font_size: Option<String>,
+        #[serde(default)]
+        line_height: Option<String>,
     },
     BrowseTerminalDir,
     ApplyTerminalSetup {
         starting_dir: String,
+        #[serde(default)]
+        font_size: Option<String>,
+        #[serde(default)]
+        line_height: Option<String>,
     },
     OpenDir {
+        app_id: String,
+    },
+    LaunchApp {
+        app_id: String,
+    },
+    TogglePin {
         app_id: String,
     },
     SelfUpdate,
@@ -137,6 +160,7 @@ struct AppCardPayload<'a> {
     default_dir: &'a str,
     custom_dir: &'a str,
     is_msix: bool,
+    pinned: bool,
     status_kind: &'a str,
     version: Option<&'a str>,
     install_dir: Option<&'a str>,
@@ -171,9 +195,14 @@ struct DashboardPayload<'a> {
     terminal_dev_dir_ok: bool,
     terminal_starting_dir: &'a str,
     terminal_draft_dir: &'a str,
+    terminal_font_size: u16,
+    terminal_line_height: &'a str,
+    terminal_draft_font_size: &'a str,
+    terminal_draft_line_height: &'a str,
     terminal_saving: bool,
     terminal_error: Option<&'a str>,
     terminal_saved_seq: u64,
+    pinned_apps: Vec<&'a str>,
     apps: Vec<AppCardPayload<'a>>,
     logs: Vec<&'a str>,
     log_seq: u64,
@@ -207,9 +236,12 @@ struct AppController {
     git_config_saved_seq: u64,
     terminal_live: TerminalSetupStatus,
     terminal_draft_dir: String,
+    terminal_draft_font_size: String,
+    terminal_draft_line_height: String,
     terminal_saving: bool,
     terminal_error: Option<String>,
     terminal_saved_seq: u64,
+    pinned_apps: Vec<String>,
     logs: VecDeque<String>,
     log_seq: u64,
     bus: EventBus,
@@ -269,9 +301,12 @@ impl AppController {
             git_config_saved_seq: 0,
             terminal_live: TerminalSetupStatus::default(),
             terminal_draft_dir: DEFAULT_DEV_DIR.to_string(),
+            terminal_draft_font_size: DEFAULT_FONT_SIZE.to_string(),
+            terminal_draft_line_height: DEFAULT_LINE_HEIGHT.to_string(),
             terminal_saving: false,
             terminal_error: None,
             terminal_saved_seq: 0,
+            pinned_apps: Vec::new(),
             logs,
             log_seq: 1,
             bus,
@@ -300,19 +335,53 @@ impl AppController {
         crate::i18n::save_prefs(prefs);
     }
 
-    fn set_initial_terminal_draft(&mut self, dir: Option<&str>) {
+    fn set_initial_terminal_draft(
+        &mut self,
+        dir: Option<&str>,
+        font_size: Option<u16>,
+        line_height: Option<&str>,
+    ) {
         let trimmed = dir.unwrap_or("").trim();
         self.terminal_draft_dir = if trimmed.is_empty() {
             DEFAULT_DEV_DIR.to_string()
         } else {
             trimmed.to_string()
         };
+        if let Some(sz) = font_size.filter(|n| (6..=48).contains(n)) {
+            self.terminal_draft_font_size = sz.to_string();
+        }
+        if let Some(lh) = line_height.map(str::trim).filter(|s| !s.is_empty()) {
+            self.terminal_draft_line_height = lh.to_string();
+        }
+    }
+
+    fn set_initial_pinned(&mut self, saved: &[String]) {
+        self.pinned_apps = saved
+            .iter()
+            .filter(|id| self.items.iter().any(|i| i.spec.id == id.as_str()))
+            .cloned()
+            .collect();
+    }
+
+    fn toggle_pin(&mut self, app_id: &str) -> bool {
+        if !self.items.iter().any(|i| i.spec.id == app_id) {
+            return false;
+        }
+        if let Some(pos) = self.pinned_apps.iter().position(|id| id == app_id) {
+            self.pinned_apps.remove(pos);
+            false
+        } else {
+            self.pinned_apps.push(app_id.to_string());
+            true
+        }
     }
 
     fn update_terminal_draft_and_prefs(
         &mut self,
         prefs: &mut crate::i18n::Prefs,
         raw_dir: &str,
+        raw_size: Option<&str>,
+        raw_lh: Option<&str>,
     ) {
         let trimmed = raw_dir.trim();
         let val = if trimmed.is_empty() {
@@ -326,6 +395,28 @@ impl AppController {
         } else {
             Some(val)
         };
+        if let Some(sz_raw) = raw_size {
+            let t = sz_raw.trim();
+            self.terminal_draft_font_size = if t.is_empty() {
+                DEFAULT_FONT_SIZE.to_string()
+            } else {
+                t.to_string()
+            };
+            prefs.terminal_font_size = t.parse::<u16>().ok().filter(|n| (6..=48).contains(n));
+        }
+        if let Some(lh_raw) = raw_lh {
+            let t = lh_raw.trim();
+            self.terminal_draft_line_height = if t.is_empty() {
+                DEFAULT_LINE_HEIGHT.to_string()
+            } else {
+                t.to_string()
+            };
+            prefs.terminal_line_height = if t.is_empty() || t == DEFAULT_LINE_HEIGHT {
+                None
+            } else {
+                Some(t.to_string())
+            };
+        }
         crate::i18n::save_prefs(prefs);
     }
 
@@ -432,11 +523,16 @@ impl AppController {
                 } else {
                     None
                 };
-                let terminal_dir_cfg = if matches!(item.spec.id, "terminal" | "powershell" | "starship") {
-                    Some(self.terminal_draft_dir.clone())
-                } else {
-                    None
-                };
+                let terminal_dir_cfg =
+                    if matches!(item.spec.id, "terminal" | "powershell" | "starship") {
+                        Some((
+                            self.terminal_draft_dir.clone(),
+                            self.terminal_draft_font_size.clone(),
+                            self.terminal_draft_line_height.clone(),
+                        ))
+                    } else {
+                        None
+                    };
                 install_app_async(
                     item.spec,
                     next_dir,
@@ -575,6 +671,16 @@ impl AppController {
                     {
                         self.terminal_draft_dir = status.starting_dir.clone();
                     }
+                    if self.terminal_draft_font_size == DEFAULT_FONT_SIZE.to_string()
+                        && status.font_size >= 6
+                    {
+                        self.terminal_draft_font_size = status.font_size.to_string();
+                    }
+                    if self.terminal_draft_line_height == DEFAULT_LINE_HEIGHT
+                        && !status.line_height.is_empty()
+                    {
+                        self.terminal_draft_line_height = status.line_height.clone();
+                    }
                     if self.terminal_live != status {
                         self.terminal_live = status;
                         dirty = true;
@@ -585,6 +691,12 @@ impl AppController {
                     match res {
                         Ok(status) => {
                             self.terminal_draft_dir = status.starting_dir.clone();
+                            if status.font_size >= 6 {
+                                self.terminal_draft_font_size = status.font_size.to_string();
+                            }
+                            if !status.line_height.is_empty() {
+                                self.terminal_draft_line_height = status.line_height.clone();
+                            }
                             self.terminal_live = status;
                             self.terminal_error = None;
                             self.terminal_saved_seq += 1;
@@ -684,6 +796,7 @@ impl AppController {
                 default_dir: &item.default_dir,
                 custom_dir: &item.custom_dir,
                 is_msix: matches!(item.spec.installer_kind, InstallerKind::Msix),
+                pinned: self.pinned_apps.iter().any(|id| id == item.spec.id),
                 status_kind,
                 version,
                 install_dir,
@@ -718,9 +831,22 @@ impl AppController {
             terminal_dev_dir_ok: self.terminal_live.dev_dir_exists,
             terminal_starting_dir: &self.terminal_live.starting_dir,
             terminal_draft_dir: &self.terminal_draft_dir,
+            terminal_font_size: if self.terminal_live.font_size >= 6 {
+                self.terminal_live.font_size
+            } else {
+                DEFAULT_FONT_SIZE
+            },
+            terminal_line_height: if self.terminal_live.line_height.is_empty() {
+                DEFAULT_LINE_HEIGHT
+            } else {
+                &self.terminal_live.line_height
+            },
+            terminal_draft_font_size: &self.terminal_draft_font_size,
+            terminal_draft_line_height: &self.terminal_draft_line_height,
             terminal_saving: self.terminal_saving,
             terminal_error: self.terminal_error.as_deref(),
             terminal_saved_seq: self.terminal_saved_seq,
+            pinned_apps: self.pinned_apps.iter().map(|s| s.as_str()).collect(),
             apps: app_cards,
             logs: self.logs.iter().map(|s| s.as_str()).collect(),
             log_seq: self.log_seq,
@@ -829,7 +955,12 @@ pub fn run_gui() {
         prefs.git_user_name.as_deref(),
         prefs.git_user_email.as_deref(),
     );
-    controller.set_initial_terminal_draft(prefs.terminal_starting_dir.as_deref());
+    controller.set_initial_terminal_draft(
+        prefs.terminal_starting_dir.as_deref(),
+        prefs.terminal_font_size,
+        prefs.terminal_line_height.as_deref(),
+    );
+    controller.set_initial_pinned(&prefs.pinned_apps);
 
     // Store WebView2 cache inside %TEMP% so Downloads / release folder stays 100% clean.
     // Fallback to a per-process temp dir if the shared cache dir is locked by another integrity level (e.g. Admin vs User).
@@ -1078,11 +1209,22 @@ pub fn run_gui() {
                             git_user_name,
                             git_user_email,
                             terminal_starting_dir,
+                            terminal_font_size,
+                            terminal_line_height,
                         } => {
-                            if matches!(app_id.as_str(), "terminal" | "powershell" | "starship") {
-                                if let Some(ref td) = terminal_starting_dir {
-                                    controller.update_terminal_draft_and_prefs(&mut prefs, td);
-                                }
+                            if matches!(app_id.as_str(), "terminal" | "powershell" | "starship")
+                                && (terminal_starting_dir.is_some()
+                                    || terminal_font_size.is_some()
+                                    || terminal_line_height.is_some())
+                            {
+                                let cur_dir = terminal_starting_dir
+                                    .unwrap_or_else(|| controller.terminal_draft_dir.clone());
+                                controller.update_terminal_draft_and_prefs(
+                                    &mut prefs,
+                                    &cur_dir,
+                                    terminal_font_size.as_deref(),
+                                    terminal_line_height.as_deref(),
+                                );
                             }
                             let mut allow_install = true;
                             if app_id == "git" {
@@ -1118,9 +1260,21 @@ pub fn run_gui() {
                             git_user_name,
                             git_user_email,
                             terminal_starting_dir,
+                            terminal_font_size,
+                            terminal_line_height,
                         } => {
-                            if let Some(ref td) = terminal_starting_dir {
-                                controller.update_terminal_draft_and_prefs(&mut prefs, td);
+                            if terminal_starting_dir.is_some()
+                                || terminal_font_size.is_some()
+                                || terminal_line_height.is_some()
+                            {
+                                let cur_dir = terminal_starting_dir
+                                    .unwrap_or_else(|| controller.terminal_draft_dir.clone());
+                                controller.update_terminal_draft_and_prefs(
+                                    &mut prefs,
+                                    &cur_dir,
+                                    terminal_font_size.as_deref(),
+                                    terminal_line_height.as_deref(),
+                                );
                             }
                             let has_git = targets.iter().any(|t| t.app_id == "git");
                             let mut git_valid = true;
@@ -1245,9 +1399,24 @@ pub fn run_gui() {
                             let _ =
                                 webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
-                        IpcCommand::SetTerminalDraft { starting_dir } => {
-                            controller.update_terminal_draft_and_prefs(&mut prefs, &starting_dir);
-                            if validate_starting_dir(&controller.terminal_draft_dir).is_ok() {
+                        IpcCommand::SetTerminalDraft {
+                            starting_dir,
+                            font_size,
+                            line_height,
+                        } => {
+                            controller.update_terminal_draft_and_prefs(
+                                &mut prefs,
+                                &starting_dir,
+                                font_size.as_deref(),
+                                line_height.as_deref(),
+                            );
+                            if validate_starting_dir(&controller.terminal_draft_dir).is_ok()
+                                && validate_terminal_typography(
+                                    &controller.terminal_draft_font_size,
+                                    &controller.terminal_draft_line_height,
+                                )
+                                .is_ok()
+                            {
                                 controller.terminal_error = None;
                             }
                             let json = controller.to_json();
@@ -1266,7 +1435,9 @@ pub fn run_gui() {
                                     Ok((disp, _, _)) => disp,
                                     Err(_) => picked.trim().to_string(),
                                 };
-                                controller.update_terminal_draft_and_prefs(&mut prefs, &chosen);
+                                controller.update_terminal_draft_and_prefs(
+                                    &mut prefs, &chosen, None, None,
+                                );
                                 controller.terminal_error = None;
                                 if let Ok(dir_j) = serde_json::to_string(&chosen) {
                                     let _ = webview.evaluate_script(&format!(
@@ -1279,18 +1450,37 @@ pub fn run_gui() {
                                     .evaluate_script(&format!("window.__applyState({});", json));
                             }
                         }
-                        IpcCommand::ApplyTerminalSetup { starting_dir } => {
-                            controller.update_terminal_draft_and_prefs(&mut prefs, &starting_dir);
-                            match validate_starting_dir(&controller.terminal_draft_dir) {
-                                Err(err) => {
+                        IpcCommand::ApplyTerminalSetup {
+                            starting_dir,
+                            font_size,
+                            line_height,
+                        } => {
+                            controller.update_terminal_draft_and_prefs(
+                                &mut prefs,
+                                &starting_dir,
+                                font_size.as_deref(),
+                                line_height.as_deref(),
+                            );
+                            let dir_res = validate_starting_dir(&controller.terminal_draft_dir);
+                            let typo_res = validate_terminal_typography(
+                                &controller.terminal_draft_font_size,
+                                &controller.terminal_draft_line_height,
+                            );
+                            match (dir_res, typo_res) {
+                                (Err(err), _) | (_, Err(err)) => {
                                     controller.terminal_error = Some(err.clone());
                                     controller.push_log(format!("✖ [Terminal] {}", err));
                                 }
-                                Ok((disp, _, _)) => {
+                                (Ok((disp, _, _)), Ok((sz, lh))) => {
                                     if !controller.terminal_saving {
                                         controller.terminal_saving = true;
                                         controller.terminal_error = None;
-                                        apply_terminal_setup_async(disp, controller.bus.clone());
+                                        apply_terminal_setup_async(
+                                            disp,
+                                            sz.to_string(),
+                                            lh,
+                                            controller.bus.clone(),
+                                        );
                                     }
                                 }
                             }
@@ -1331,6 +1521,77 @@ pub fn run_gui() {
                                     }
                                 }
                             }
+                        }
+                        IpcCommand::LaunchApp { app_id } => {
+                            let target = controller
+                                .items
+                                .iter()
+                                .find(|i| i.spec.id == app_id)
+                                .and_then(|item| match &item.status {
+                                    DetectionStatus::Installed {
+                                        exe_path,
+                                        install_dir,
+                                        ..
+                                    } => Some((
+                                        item.spec.name,
+                                        exe_path.clone(),
+                                        install_dir.clone(),
+                                    )),
+                                    _ => None,
+                                });
+                            if let Some((app_name, exe_path, install_dir)) = target {
+                                let launched = match app_id.as_str() {
+                                    "terminal" => {
+                                        launch_executable("wt.exe", None)
+                                            || launch_executable(&exe_path, None)
+                                    }
+                                    "powershell" => {
+                                        launch_executable("pwsh.exe", None)
+                                            || launch_executable(&exe_path, None)
+                                    }
+                                    "git" => {
+                                        let bash = PathBuf::from(&install_dir).join("git-bash.exe");
+                                        if bash.is_file() {
+                                            launch_executable(
+                                                &bash.to_string_lossy(),
+                                                Some(&install_dir),
+                                            )
+                                        } else {
+                                            open_folder_in_explorer(&install_dir);
+                                            true
+                                        }
+                                    }
+                                    "starship" => {
+                                        launch_executable("wt.exe", None)
+                                            || launch_executable("pwsh.exe", None)
+                                    }
+                                    _ => launch_executable(&exe_path, Some(&install_dir)),
+                                };
+                                if launched {
+                                    controller.push_log(crate::tr!(
+                                        "▶ Đang mở {}...",
+                                        "▶ Launching {}...",
+                                        app_name
+                                    ));
+                                } else {
+                                    controller.push_log(crate::tr!(
+                                        "✖ Không thể khởi chạy {}.",
+                                        "✖ Could not launch {}.",
+                                        app_name
+                                    ));
+                                }
+                                let json = controller.to_json();
+                                let _ = webview
+                                    .evaluate_script(&format!("window.__applyState({});", json));
+                            }
+                        }
+                        IpcCommand::TogglePin { app_id } => {
+                            controller.toggle_pin(&app_id);
+                            prefs.pinned_apps = controller.pinned_apps.clone();
+                            crate::i18n::save_prefs(&prefs);
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
                         IpcCommand::SetPrefs { lang, theme } => {
                             if let Some(l) = lang.as_deref().and_then(crate::i18n::normalize_lang) {
@@ -1536,10 +1797,12 @@ mod tests {
     fn test_terminal_setup_state_and_payload_serialization() {
         let bus = EventBus::new();
         let mut ctrl = AppController::new(APPS, bus.clone(), "vi", "dark", None);
-        ctrl.set_initial_terminal_draft(Some(r"%USERPROFILE%\dev"));
+        ctrl.set_initial_terminal_draft(Some(r"%USERPROFILE%\dev"), Some(11), Some("1.3"));
         let json0 = ctrl.to_json();
         assert!(json0.contains("\"terminal_font_ok\":false"));
         assert!(json0.contains("\"terminal_saved_seq\":0"));
+        assert!(json0.contains("\"terminal_draft_font_size\":\"11\""));
+        assert!(json0.contains("\"terminal_draft_line_height\":\"1.3\""));
         assert!(json0.contains("\"is_msix\":true"));
 
         ctrl.terminal_saving = true;
@@ -1550,6 +1813,8 @@ mod tests {
                 wt_profile_configured: true,
                 dev_dir_exists: true,
                 starting_dir: r"%USERPROFILE%\dev".to_string(),
+                font_size: 11,
+                line_height: "1.3".to_string(),
             },
         )));
         assert!(ctrl.drain_worker_events());
@@ -1561,5 +1826,19 @@ mod tests {
         assert!(json1.contains("\"terminal_wt_ok\":true"));
         assert!(json1.contains("\"terminal_dev_dir_ok\":true"));
         assert!(json1.contains("\"terminal_saved_seq\":1"));
+    }
+
+    #[test]
+    fn test_toggle_pin_persists_and_serializes() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus, "vi", "dark", None);
+        assert!(ctrl.toggle_pin("vscode"));
+        assert!(ctrl.toggle_pin("terminal"));
+        let json = ctrl.to_json();
+        assert!(json.contains("\"pinned_apps\":[\"vscode\",\"terminal\"]"));
+        assert!(json.contains("\"pinned\":true"));
+
+        assert!(!ctrl.toggle_pin("vscode"));
+        assert_eq!(ctrl.pinned_apps, vec!["terminal".to_string()]);
     }
 }

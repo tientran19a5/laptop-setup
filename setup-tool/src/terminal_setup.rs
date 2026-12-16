@@ -14,6 +14,8 @@ pub const PWSH_PROFILE_GUID: &str = "{574e775e-4f2a-5b96-ac1e-a2962a402336}";
 pub const TARGET_COLOR_SCHEME: &str = "VSCode Dark Modern";
 pub const TARGET_FONT_FACE: &str = "ComicShannsMono Nerd Font";
 pub const DEFAULT_DEV_DIR: &str = r"%USERPROFILE%\dev";
+pub const DEFAULT_FONT_SIZE: u16 = 12;
+pub const DEFAULT_LINE_HEIGHT: &str = "1.25";
 
 const NERD_FONT_URLS: &[&str] = &[
     "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/ComicShannsMono.zip",
@@ -27,6 +29,8 @@ pub struct TerminalSetupStatus {
     pub wt_profile_configured: bool,
     pub dev_dir_exists: bool,
     pub starting_dir: String,
+    pub font_size: u16,
+    pub line_height: String,
 }
 
 /// Strips `//` line comments, `/* ... */` block comments, UTF-8 BOM, and trailing commas from JSONC.
@@ -280,6 +284,53 @@ pub fn validate_starting_dir(raw: &str) -> Result<(String, PathBuf, String), Str
     Ok((normalized_abs, real_path, wt))
 }
 
+pub fn validate_terminal_typography(
+    size_raw: &str,
+    line_height_raw: &str,
+) -> Result<(u16, String), String> {
+    let size_trimmed = size_raw.trim();
+    let font_size = if size_trimmed.is_empty() {
+        DEFAULT_FONT_SIZE
+    } else {
+        let parsed: u16 = size_trimmed.parse().map_err(|_| {
+            crate::tr!(
+                "Cỡ chữ (Font size) phải là số nguyên từ 6 đến 48.",
+                "Font size must be an integer between 6 and 48."
+            )
+        })?;
+        if !(6..=48).contains(&parsed) {
+            return Err(crate::tr!(
+                "Cỡ chữ (Font size) phải nằm trong khoảng 6 đến 48.",
+                "Font size must be between 6 and 48."
+            ));
+        }
+        parsed
+    };
+
+    let lh_trimmed = line_height_raw.trim().replace(',', ".");
+    let line_height = if lh_trimmed.is_empty() {
+        DEFAULT_LINE_HEIGHT.to_string()
+    } else {
+        let parsed: f64 = lh_trimmed.parse().map_err(|_| {
+            crate::tr!(
+                "Chiều cao dòng (Line height) phải là số từ 0.8 đến 3.0 (ví dụ 1.25).",
+                "Line height must be a number between 0.8 and 3.0 (for example 1.25)."
+            )
+        })?;
+        if !parsed.is_finite() || !(0.8..=3.0).contains(&parsed) {
+            return Err(crate::tr!(
+                "Chiều cao dòng (Line height) phải nằm trong khoảng 0.8 đến 3.0.",
+                "Line height must be between 0.8 and 3.0."
+            ));
+        }
+        let rounded = format!("{:.2}", parsed);
+        let clean = rounded.trim_end_matches('0').trim_end_matches('.');
+        clean.to_string()
+    };
+
+    Ok((font_size, line_height))
+}
+
 fn check_pwsh_profile_has_starship(profile_path: &Path) -> bool {
     let Ok(content) = fs::read_to_string(profile_path) else {
         return false;
@@ -293,13 +344,13 @@ fn check_pwsh_profile_has_starship(profile_path: &Path) -> bool {
     })
 }
 
-fn inspect_wt_settings(settings_path: &Path) -> (bool, Option<String>) {
+fn inspect_wt_settings(settings_path: &Path) -> (bool, Option<String>, Option<u16>, Option<String>) {
     let Ok(raw) = fs::read_to_string(settings_path) else {
-        return (false, None);
+        return (false, None, None, None);
     };
     let clean = strip_jsonc(&raw);
     let Ok(root) = serde_json::from_str::<Value>(&clean) else {
-        return (false, None);
+        return (false, None, None, None);
     };
 
     let default_ok = root
@@ -314,14 +365,14 @@ fn inspect_wt_settings(settings_path: &Path) -> (bool, Option<String>) {
         .and_then(Value::as_str)
         .map(|s| s.eq_ignore_ascii_case(TARGET_COLOR_SCHEME))
         .unwrap_or(false);
-    let font_ok = defaults
-        .and_then(|d| d.get("font"))
+    let def_font = defaults.and_then(|d| d.get("font"));
+    let font_ok = def_font
         .and_then(|f| f.get("face"))
         .and_then(Value::as_str)
         .map(|s| s.eq_ignore_ascii_case(TARGET_FONT_FACE))
         .unwrap_or(false);
 
-    let pwsh_start = root
+    let pwsh_profile = root
         .get("profiles")
         .and_then(|p| p.get("list"))
         .and_then(Value::as_array)
@@ -332,20 +383,46 @@ fn inspect_wt_settings(settings_path: &Path) -> (bool, Option<String>) {
                     .map(|g| g.eq_ignore_ascii_case(PWSH_PROFILE_GUID))
                     .unwrap_or(false)
             })
-        })
+        });
+
+    let pwsh_start = pwsh_profile
         .and_then(|item| item.get("startingDirectory"))
         .and_then(Value::as_str)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let pwsh_font = pwsh_profile.and_then(|item| item.get("font"));
+    let read_size = |f: Option<&Value>| -> Option<u16> {
+        f.and_then(|obj| obj.get("size"))
+            .and_then(Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|n| (6..=48).contains(n))
+    };
+    let read_lh = |f: Option<&Value>| -> Option<String> {
+        let v = f.and_then(|obj| obj.get("cellHeight"))?;
+        if let Some(s) = v.as_str() {
+            let t = s.trim();
+            if !t.is_empty() {
+                return Some(t.to_string());
+            }
+        } else if let Some(n) = v.as_f64() {
+            return Some(format!("{:.2}", n).trim_end_matches('0').trim_end_matches('.').to_string());
+        }
+        None
+    };
+
+    let live_size = read_size(pwsh_font).or_else(|| read_size(def_font));
+    let live_lh = read_lh(pwsh_font).or_else(|| read_lh(def_font));
+
     let wt_ok = default_ok && scheme_ok && font_ok && pwsh_start.is_some();
-    (wt_ok, pwsh_start)
+    (wt_ok, pwsh_start, live_size, live_lh)
 }
 
 pub fn detect_terminal_setup(fallback_dir: Option<&str>) -> TerminalSetupStatus {
     let font_installed = has_comic_shanns_font();
     let starship_profile_configured = check_pwsh_profile_has_starship(&resolve_pwsh_profile_path());
-    let (wt_profile_configured, wt_start) = inspect_wt_settings(&resolve_wt_settings_path());
+    let (wt_profile_configured, wt_start, live_size, live_lh) =
+        inspect_wt_settings(&resolve_wt_settings_path());
 
     let chosen_raw = fallback_dir
         .map(str::trim)
@@ -367,6 +444,8 @@ pub fn detect_terminal_setup(fallback_dir: Option<&str>) -> TerminalSetupStatus 
         wt_profile_configured,
         dev_dir_exists,
         starting_dir,
+        font_size: live_size.unwrap_or(DEFAULT_FONT_SIZE),
+        line_height: live_lh.unwrap_or_else(|| DEFAULT_LINE_HEIGHT.to_string()),
     }
 }
 
@@ -399,6 +478,8 @@ fn vscode_dark_modern_scheme_json() -> Value {
 pub fn merge_wt_settings_json(
     existing_raw: Option<&str>,
     wt_starting_dir: &str,
+    font_size: u16,
+    line_height: &str,
 ) -> Result<String, String> {
     let mut root: Value = match existing_raw {
         Some(raw) if !raw.trim().is_empty() => {
@@ -459,8 +540,8 @@ pub fn merge_wt_settings_json(
     }
     let def_font_obj = def_font_val.as_object_mut().unwrap();
     def_font_obj.insert("face".into(), json!(TARGET_FONT_FACE));
-    def_font_obj.insert("size".into(), json!(12));
-    def_font_obj.insert("cellHeight".into(), json!("1.25"));
+    def_font_obj.insert("size".into(), json!(font_size));
+    def_font_obj.insert("cellHeight".into(), json!(line_height));
 
     let list_val = profiles_obj
         .entry("list")
@@ -494,7 +575,8 @@ pub fn merge_wt_settings_json(
             }
             let fobj = fval.as_object_mut().unwrap();
             fobj.insert("face".into(), json!(TARGET_FONT_FACE));
-            fobj.insert("size".into(), json!(10));
+            fobj.insert("size".into(), json!(font_size));
+            fobj.insert("cellHeight".into(), json!(line_height));
         }
     } else {
         list_arr.push(json!({
@@ -505,7 +587,8 @@ pub fn merge_wt_settings_json(
             "startingDirectory": wt_starting_dir,
             "font": {
                 "face": TARGET_FONT_FACE,
-                "size": 10
+                "size": font_size,
+                "cellHeight": line_height
             }
         }));
     }
@@ -719,9 +802,12 @@ pub fn ensure_comic_shanns_font_installed(bus: &EventBus) -> Result<bool, String
 
 pub fn apply_terminal_dev_setup(
     starting_dir_raw: &str,
+    font_size_raw: &str,
+    line_height_raw: &str,
     bus: &EventBus,
 ) -> Result<TerminalSetupStatus, String> {
     let (display_dir, real_dir, wt_dir) = validate_starting_dir(starting_dir_raw)?;
+    let (font_size, line_height) = validate_terminal_typography(font_size_raw, line_height_raw)?;
     fs::create_dir_all(&real_dir).map_err(|e| {
         crate::tr!(
             "Không thể tạo thư mục {}: {}",
@@ -748,7 +834,12 @@ pub fn apply_terminal_dev_setup(
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let existing_wt = fs::read_to_string(&wt_path).ok();
-    let merged_wt = merge_wt_settings_json(existing_wt.as_deref(), &wt_dir)?;
+    let merged_wt = merge_wt_settings_json(
+        existing_wt.as_deref(),
+        &wt_dir,
+        font_size,
+        &line_height,
+    )?;
     let tmp_wt = wt_path.with_extension("json.tmp");
     fs::write(&tmp_wt, &merged_wt).map_err(|e| e.to_string())?;
     fs::rename(&tmp_wt, &wt_path).or_else(|_| {
@@ -764,8 +855,10 @@ pub fn apply_terminal_dev_setup(
     })?;
 
     bus.push(WorkerEvent::Log(crate::tr!(
-        "✔ Đã cấu hình Windows Terminal (PowerShell 7, VSCode Dark Modern, ComicShannsMono Nerd Font, thư mục {}).",
-        "✔ Configured Windows Terminal (PowerShell 7, VSCode Dark Modern, ComicShannsMono Nerd Font, folder {}).",
+        "✔ Đã cấu hình Windows Terminal (PowerShell 7, VSCode Dark Modern, ComicShannsMono {}pt / {}, thư mục {}).",
+        "✔ Configured Windows Terminal (PowerShell 7, VSCode Dark Modern, ComicShannsMono {}pt / {}, folder {}).",
+        font_size,
+        line_height,
         display_dir
     )));
 
@@ -808,18 +901,21 @@ mod tests {
             ]
         }"##;
 
-        let merged = merge_wt_settings_json(Some(existing), "%USERPROFILE%/dev").unwrap();
+        let merged = merge_wt_settings_json(Some(existing), "%USERPROFILE%/dev", 11, "1.35").unwrap();
         let val: Value = serde_json::from_str(&merged).unwrap();
         assert_eq!(val["defaultProfile"], PWSH_PROFILE_GUID);
         assert_eq!(val["profiles"]["defaults"]["colorScheme"], TARGET_COLOR_SCHEME);
         assert_eq!(val["profiles"]["defaults"]["font"]["face"], TARGET_FONT_FACE);
+        assert_eq!(val["profiles"]["defaults"]["font"]["size"], 11);
+        assert_eq!(val["profiles"]["defaults"]["font"]["cellHeight"], "1.35");
         assert_eq!(val["profiles"]["defaults"]["cursorShape"], "bar");
 
         let list = val["profiles"]["list"].as_array().unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list[0]["name"], "Windows PowerShell");
         assert_eq!(list[1]["startingDirectory"], "%USERPROFILE%/dev");
-        assert_eq!(list[1]["font"]["size"], 10);
+        assert_eq!(list[1]["font"]["size"], 11);
+        assert_eq!(list[1]["font"]["cellHeight"], "1.35");
 
         let schemes = val["schemes"].as_array().unwrap();
         assert_eq!(schemes.len(), 2);
@@ -871,5 +967,21 @@ mod tests {
         assert_eq!(wt_d, "D:/Work/dev");
 
         assert!(validate_starting_dir(r"relative\dev").is_err());
+    }
+
+    #[test]
+    fn test_validate_terminal_typography() {
+        assert_eq!(
+            validate_terminal_typography("", "").unwrap(),
+            (DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT.to_string())
+        );
+        assert_eq!(
+            validate_terminal_typography(" 10 ", " 1,50 ").unwrap(),
+            (10, "1.5".to_string())
+        );
+        assert!(validate_terminal_typography("4", "1.25").is_err());
+        assert!(validate_terminal_typography("60", "1.25").is_err());
+        assert!(validate_terminal_typography("12", "0.5").is_err());
+        assert!(validate_terminal_typography("12", "4.0").is_err());
     }
 }

@@ -693,9 +693,19 @@ fn finalize_git_post_install(
     )));
 }
 
-pub fn apply_terminal_setup_async(starting_dir: String, bus: EventBus) {
+pub fn apply_terminal_setup_async(
+    starting_dir: String,
+    font_size: String,
+    line_height: String,
+    bus: EventBus,
+) {
     std::thread::spawn(move || {
-        let res = crate::terminal_setup::apply_terminal_dev_setup(&starting_dir, &bus);
+        let res = crate::terminal_setup::apply_terminal_dev_setup(
+            &starting_dir,
+            &font_size,
+            &line_height,
+            &bus,
+        );
         if let Err(ref err) = res {
             bus.push(WorkerEvent::Log(format!("✖ [Terminal] {}", err)));
         }
@@ -706,19 +716,30 @@ pub fn apply_terminal_setup_async(starting_dir: String, bus: EventBus) {
 fn finalize_terminal_post_install(
     spec: &AppSpec,
     verified: &DetectionStatus,
-    terminal_dir_cfg: &Option<String>,
+    terminal_cfg: &Option<(String, String, String)>,
     bus: &EventBus,
 ) {
     if !matches!(spec.id, "terminal" | "powershell" | "starship") || !verified.is_installed() {
         return;
     }
-    let dir = terminal_dir_cfg
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(crate::terminal_setup::DEFAULT_DEV_DIR);
+    let (dir, font_size, line_height) = match terminal_cfg {
+        Some((d, fs, lh)) => (
+            if d.trim().is_empty() {
+                crate::terminal_setup::DEFAULT_DEV_DIR
+            } else {
+                d.trim()
+            },
+            fs.as_str(),
+            lh.as_str(),
+        ),
+        None => (
+            crate::terminal_setup::DEFAULT_DEV_DIR,
+            "",
+            "",
+        ),
+    };
 
-    match crate::terminal_setup::apply_terminal_dev_setup(dir, bus) {
+    match crate::terminal_setup::apply_terminal_dev_setup(dir, font_size, line_height, bus) {
         Ok(status) => {
             bus.push(WorkerEvent::TerminalSetupSaveFinished(Ok(status)));
         }
@@ -742,7 +763,7 @@ pub fn install_app_async(
     default_dir: String,
     user_customized_dir: bool,
     git_cfg: Option<(Option<String>, Option<String>)>,
-    terminal_dir_cfg: Option<String>,
+    terminal_dir_cfg: Option<(String, String, String)>,
     bus: EventBus,
 ) {
     std::thread::spawn(move || {
