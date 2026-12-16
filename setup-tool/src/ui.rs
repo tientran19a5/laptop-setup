@@ -1,8 +1,9 @@
 use crate::catalog::{AppSpec, APPS, DEFAULT_BASE_DIR};
 use crate::detector::{normalize_selected_install_dir, DetectionStatus};
 use crate::installer::{
-    bootstrap_webview2, install_app_async, scan_all_async, start_background_app_watcher,
-    trigger_silent_scan_async, EventBus, HintMap, WorkerEvent,
+    bootstrap_webview2, install_app_async, query_git_identity_async, save_git_identity_async,
+    scan_all_async, start_background_app_watcher, trigger_silent_scan_async, validate_git_identity,
+    EventBus, GitIdentity, HintMap, WorkerEvent,
 };
 use crate::updater::{
     check_self_update_async, perform_self_update_async, start_background_update_watcher,
@@ -14,6 +15,7 @@ use crate::win32::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tao::{
@@ -75,9 +77,25 @@ enum IpcCommand {
         custom_dir: String,
         #[serde(default)]
         user_edited: bool,
+        #[serde(default)]
+        git_user_name: Option<String>,
+        #[serde(default)]
+        git_user_email: Option<String>,
     },
     InstallBatch {
         targets: Vec<BatchInstallTarget>,
+        #[serde(default)]
+        git_user_name: Option<String>,
+        #[serde(default)]
+        git_user_email: Option<String>,
+    },
+    SaveGitConfig {
+        user_name: String,
+        user_email: String,
+    },
+    SetGitDraft {
+        user_name: String,
+        user_email: String,
     },
     OpenDir {
         app_id: String,
@@ -124,6 +142,13 @@ struct DashboardPayload<'a> {
     winget_checked: bool,
     winget_version: Option<&'a str>,
     base_dir: &'a str,
+    git_user_name: Option<&'a str>,
+    git_user_email: Option<&'a str>,
+    git_draft_name: &'a str,
+    git_draft_email: &'a str,
+    git_config_saving: bool,
+    git_config_error: Option<&'a str>,
+    git_config_saved_seq: u64,
     apps: Vec<AppCardPayload<'a>>,
     logs: Vec<&'a str>,
     log_seq: u64,
@@ -149,6 +174,12 @@ struct AppController {
     should_exit: bool,
     winget_checked: bool,
     winget_version: Option<String>,
+    git_live: GitIdentity,
+    git_draft_name: String,
+    git_draft_email: String,
+    git_config_saving: bool,
+    git_config_error: Option<String>,
+    git_config_saved_seq: u64,
     logs: VecDeque<String>,
     log_seq: u64,
     bus: EventBus,
@@ -200,12 +231,38 @@ impl AppController {
             should_exit: false,
             winget_checked: false,
             winget_version: None,
+            git_live: GitIdentity::default(),
+            git_draft_name: String::new(),
+            git_draft_email: String::new(),
+            git_config_saving: false,
+            git_config_error: None,
+            git_config_saved_seq: 0,
             logs,
             log_seq: 1,
             bus,
         };
         ctrl.sync_hints();
         ctrl
+    }
+
+    fn set_initial_git_draft(&mut self, name: Option<&str>, email: Option<&str>) {
+        self.git_draft_name = name.unwrap_or("").trim().to_string();
+        self.git_draft_email = email.unwrap_or("").trim().to_string();
+    }
+
+    fn update_git_draft_and_prefs(
+        &mut self,
+        prefs: &mut crate::i18n::Prefs,
+        raw_name: &str,
+        raw_email: &str,
+    ) {
+        let name = raw_name.trim().to_string();
+        let email = raw_email.trim().to_string();
+        self.git_draft_name = name.clone();
+        self.git_draft_email = email.clone();
+        prefs.git_user_name = if name.is_empty() { None } else { Some(name) };
+        prefs.git_user_email = if email.is_empty() { None } else { Some(email) };
+        crate::i18n::save_prefs(prefs);
     }
 
     fn sync_hints(&self) {
@@ -306,11 +363,17 @@ impl AppController {
                     step: crate::tr!("Đang chuẩn bị trình cài đặt...", "Preparing the installer..."),
                     percent: Some(1),
                 };
+                let git_cfg = if item.spec.id == "git" {
+                    validate_git_identity(&self.git_draft_name, &self.git_draft_email, false).ok()
+                } else {
+                    None
+                };
                 install_app_async(
                     item.spec,
                     next_dir,
                     item.default_dir.clone(),
                     item.user_customized_dir,
+                    git_cfg,
                     self.bus.clone(),
                 );
                 break;
@@ -353,16 +416,31 @@ impl AppController {
                             }
                             let was_installed = item.status.is_installed();
                             let now_installed = status.is_installed();
+                            let new_git_exe = if app_id == "git" && !was_installed && now_installed {
+                                if let DetectionStatus::Installed { ref exe_path, .. } = status {
+                                    Some(PathBuf::from(exe_path))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
                             if Self::apply_detection_status(item, status) {
                                 dirty = true;
                                 hints_dirty = true;
                                 if was_installed && !now_installed {
+                                    if app_id == "git" {
+                                        self.git_live = GitIdentity::default();
+                                    }
                                     transition_logs.push(crate::tr!(
                                         "○ Phát hiện {} đã được gỡ cài đặt.",
                                         "○ Detected {} was uninstalled.",
                                         item.spec.name
                                     ));
                                 } else if !was_installed && now_installed {
+                                    if let Some(exe) = new_git_exe {
+                                        query_git_identity_async(exe, self.bus.clone());
+                                    }
                                     transition_logs.push(crate::tr!(
                                         "✔ Phát hiện {} vừa được cài đặt.",
                                         "✔ Detected {} was installed.",
@@ -383,6 +461,44 @@ impl AppController {
                         dirty = true;
                         hints_dirty = true;
                     }
+                }
+                WorkerEvent::GitIdentityLoaded(id) => {
+                    if self.git_live != id {
+                        self.git_live = id.clone();
+                        dirty = true;
+                    }
+                    if let Some(n) = id.user_name {
+                        if self.git_draft_name != n {
+                            self.git_draft_name = n;
+                            dirty = true;
+                        }
+                    }
+                    if let Some(e) = id.user_email {
+                        if self.git_draft_email != e {
+                            self.git_draft_email = e;
+                            dirty = true;
+                        }
+                    }
+                }
+                WorkerEvent::GitConfigSaveFinished(res) => {
+                    self.git_config_saving = false;
+                    match res {
+                        Ok(id) => {
+                            self.git_live = id.clone();
+                            self.git_config_error = None;
+                            self.git_config_saved_seq += 1;
+                            if let Some(n) = id.user_name {
+                                self.git_draft_name = n;
+                            }
+                            if let Some(e) = id.user_email {
+                                self.git_draft_email = e;
+                            }
+                        }
+                        Err(err) => {
+                            self.git_config_error = Some(err);
+                        }
+                    }
+                    dirty = true;
                 }
                 WorkerEvent::Log(line) => {
                     self.push_log(line);
@@ -493,6 +609,13 @@ impl AppController {
             winget_checked: self.winget_checked,
             winget_version: self.winget_version.as_deref(),
             base_dir: &self.base_dir,
+            git_user_name: self.git_live.user_name.as_deref(),
+            git_user_email: self.git_live.user_email.as_deref(),
+            git_draft_name: &self.git_draft_name,
+            git_draft_email: &self.git_draft_email,
+            git_config_saving: self.git_config_saving,
+            git_config_error: self.git_config_error.as_deref(),
+            git_config_saved_seq: self.git_config_saved_seq,
             apps: app_cards,
             logs: self.logs.iter().map(|s| s.as_str()).collect(),
             log_seq: self.log_seq,
@@ -597,6 +720,10 @@ pub fn run_gui() {
         let _ = wake_proxy.send_event(UserEvent::WorkerWake);
     });
     let mut controller = AppController::new(APPS, bus, lang, theme, prefs.base_dir.as_deref());
+    controller.set_initial_git_draft(
+        prefs.git_user_name.as_deref(),
+        prefs.git_user_email.as_deref(),
+    );
 
     // Store WebView2 cache inside %TEMP% so Downloads / release folder stays 100% clean.
     // Fallback to a per-process temp dir if the shared cache dir is locked by another integrity level (e.g. Admin vs User).
@@ -676,6 +803,22 @@ pub fn run_gui() {
                         }
                         *control_flow = ControlFlow::Exit;
                         return;
+                    }
+                    if prefs.git_user_name.as_deref().unwrap_or("") != controller.git_draft_name
+                        || prefs.git_user_email.as_deref().unwrap_or("")
+                            != controller.git_draft_email
+                    {
+                        prefs.git_user_name = if controller.git_draft_name.is_empty() {
+                            None
+                        } else {
+                            Some(controller.git_draft_name.clone())
+                        };
+                        prefs.git_user_email = if controller.git_draft_email.is_empty() {
+                            None
+                        } else {
+                            Some(controller.git_draft_email.clone())
+                        };
+                        crate::i18n::save_prefs(&prefs);
                     }
                     let json = controller.to_json();
                     let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
@@ -826,31 +969,165 @@ pub fn run_gui() {
                             app_id,
                             custom_dir,
                             user_edited,
+                            git_user_name,
+                            git_user_email,
                         } => {
-                            controller.enqueue_install(&app_id, custom_dir, user_edited);
+                            let mut allow_install = true;
+                            if app_id == "git" {
+                                if git_user_name.is_some() || git_user_email.is_some() {
+                                    controller.update_git_draft_and_prefs(
+                                        &mut prefs,
+                                        git_user_name.as_deref().unwrap_or(""),
+                                        git_user_email.as_deref().unwrap_or(""),
+                                    );
+                                }
+                                match validate_git_identity(
+                                    &controller.git_draft_name,
+                                    &controller.git_draft_email,
+                                    false,
+                                ) {
+                                    Ok(_) => controller.git_config_error = None,
+                                    Err(err) => {
+                                        controller.git_config_error = Some(err.clone());
+                                        controller.push_log(format!("✖ [Git] {}", err));
+                                        allow_install = false;
+                                    }
+                                }
+                            }
+                            if allow_install {
+                                controller.enqueue_install(&app_id, custom_dir, user_edited);
+                            }
                             let json = controller.to_json();
                             let _ =
                                 webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
-                        IpcCommand::InstallBatch { targets } => {
-                            let count = targets.len();
+                        IpcCommand::InstallBatch {
+                            targets,
+                            git_user_name,
+                            git_user_email,
+                        } => {
+                            let has_git = targets.iter().any(|t| t.app_id == "git");
+                            let mut git_valid = true;
+                            if has_git {
+                                if git_user_name.is_some() || git_user_email.is_some() {
+                                    controller.update_git_draft_and_prefs(
+                                        &mut prefs,
+                                        git_user_name.as_deref().unwrap_or(""),
+                                        git_user_email.as_deref().unwrap_or(""),
+                                    );
+                                }
+                                match validate_git_identity(
+                                    &controller.git_draft_name,
+                                    &controller.git_draft_email,
+                                    false,
+                                ) {
+                                    Ok(_) => controller.git_config_error = None,
+                                    Err(err) => {
+                                        controller.git_config_error = Some(err.clone());
+                                        controller.push_log(format!("✖ [Git] {}", err));
+                                        git_valid = false;
+                                    }
+                                }
+                            }
+                            let valid_targets: Vec<BatchInstallTarget> = targets
+                                .into_iter()
+                                .filter(|t| git_valid || t.app_id != "git")
+                                .collect();
+                            let count = valid_targets.len();
                             if count > 0 {
                                 controller.push_log(crate::tr!(
                                     "▶ Đã thêm {} ứng dụng vào hàng đợi cài đặt tuần tự...",
                                     "▶ Added {} apps to the sequential install queue...",
                                     count
                                 ));
-                                for t in targets {
+                                for t in valid_targets {
                                     controller.enqueue_install(
                                         &t.app_id,
                                         t.custom_dir,
                                         t.user_edited,
                                     );
                                 }
+                            }
+                            if count > 0 || !git_valid {
                                 let json = controller.to_json();
                                 let _ = webview
                                     .evaluate_script(&format!("window.__applyState({});", json));
                             }
+                        }
+                        IpcCommand::SetGitDraft {
+                            user_name,
+                            user_email,
+                        } => {
+                            controller.update_git_draft_and_prefs(
+                                &mut prefs,
+                                &user_name,
+                                &user_email,
+                            );
+                            if validate_git_identity(
+                                &controller.git_draft_name,
+                                &controller.git_draft_email,
+                                false,
+                            )
+                            .is_ok()
+                            {
+                                controller.git_config_error = None;
+                            }
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
+                        }
+                        IpcCommand::SaveGitConfig {
+                            user_name,
+                            user_email,
+                        } => {
+                            controller.update_git_draft_and_prefs(
+                                &mut prefs,
+                                &user_name,
+                                &user_email,
+                            );
+                            match validate_git_identity(
+                                &controller.git_draft_name,
+                                &controller.git_draft_email,
+                                true,
+                            ) {
+                                Err(err) => {
+                                    controller.git_config_error = Some(err.clone());
+                                    controller.push_log(format!("✖ [Git] {}", err));
+                                }
+                                Ok((name_opt, email_opt)) => {
+                                    if !controller.git_config_saving {
+                                        let git_exe = controller
+                                            .items
+                                            .iter()
+                                            .find(|i| i.spec.id == "git")
+                                            .and_then(|i| match &i.status {
+                                                DetectionStatus::Installed { exe_path, .. } => {
+                                                    Some(PathBuf::from(exe_path))
+                                                }
+                                                _ => None,
+                                            });
+                                        if let Some(exe) = git_exe {
+                                            controller.git_config_saving = true;
+                                            controller.git_config_error = None;
+                                            save_git_identity_async(
+                                                exe,
+                                                name_opt,
+                                                email_opt,
+                                                controller.bus.clone(),
+                                            );
+                                        } else {
+                                            let err = crate::tr!(
+                                                "Git chưa được cài đặt trên máy.",
+                                                "Git is not installed on this PC."
+                                            );
+                                            controller.git_config_error = Some(err);
+                                        }
+                                    }
+                                }
+                            }
+                            let json = controller.to_json();
+                            let _ =
+                                webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
                         IpcCommand::OpenDir { app_id } => {
                             if let Some(item) =
@@ -1026,5 +1303,37 @@ mod tests {
         assert!(ctrl.drain_worker_events());
         assert_eq!(ctrl.items[steam_idx].custom_dir, r"D:\Games\Steam");
         assert!(ctrl.items[steam_idx].user_customized_dir);
+    }
+
+    #[test]
+    fn test_git_identity_state_and_payload_serialization() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus.clone(), "vi", "dark", None);
+        ctrl.set_initial_git_draft(Some("Draft Name"), Some("draft@example.com"));
+        let json0 = ctrl.to_json();
+        assert!(json0.contains("\"git_draft_name\":\"Draft Name\""));
+        assert!(json0.contains("\"git_draft_email\":\"draft@example.com\""));
+        assert!(json0.contains("\"git_user_name\":null"));
+        assert!(json0.contains("\"git_config_saved_seq\":0"));
+
+        bus.push(WorkerEvent::GitIdentityLoaded(GitIdentity {
+            user_name: Some("Trần Tiên".to_string()),
+            user_email: Some("tien@example.com".to_string()),
+        }));
+        assert!(ctrl.drain_worker_events());
+        assert_eq!(ctrl.git_live.user_name.as_deref(), Some("Trần Tiên"));
+        assert_eq!(ctrl.git_draft_email, "tien@example.com");
+
+        ctrl.git_config_saving = true;
+        bus.push(WorkerEvent::GitConfigSaveFinished(Ok(GitIdentity {
+            user_name: Some("Trần Tiên".to_string()),
+            user_email: Some("new@example.com".to_string()),
+        })));
+        assert!(ctrl.drain_worker_events());
+        assert!(!ctrl.git_config_saving);
+        assert_eq!(ctrl.git_config_saved_seq, 1);
+        let json1 = ctrl.to_json();
+        assert!(json1.contains("\"git_user_email\":\"new@example.com\""));
+        assert!(json1.contains("\"git_config_saved_seq\":1"));
     }
 }

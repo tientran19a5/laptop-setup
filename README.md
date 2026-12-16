@@ -28,7 +28,7 @@ Download and run directly on Windows 10/11. No external runtime or installer req
 | :--- | :--- | :--- | :--- |
 | **Visual Studio Code** | `Microsoft.VisualStudioCode` | Inno Setup (`.exe`) | Custom `/DIR`, `PATH` registration, `Open with Code` context menus |
 | **Anki** | `Anki.Anki` | WiX (`.msi`) | Custom `INSTALLFOLDER`, latest `-win-x64.msi` GitHub release fallback |
-| **Git** | `Git.Git` | Inno Setup (`.exe`) | Custom `/DIR`, latest `Git-*-64-bit.exe` GitHub release fallback |
+| **Git** | `Git.Git` | Inno Setup (`.exe`) | Custom `/DIR`, `git config --global` (`user.name` & `user.email`) setup, latest `Git-*-64-bit.exe` GitHub release fallback |
 | **Steam** | `Valve.Steam` | NSIS (`.exe`) | Custom `/S /D=<dir>`, official Steam CDN multi-mirror fallback |
 
 ## CLI Usage

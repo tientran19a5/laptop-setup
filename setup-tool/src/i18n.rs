@@ -30,6 +30,10 @@ pub struct Prefs {
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_user_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_user_email: Option<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -125,5 +129,24 @@ mod tests {
         assert_eq!(normalize_lang("fr"), None);
         assert_eq!(normalize_theme("Light"), Some("light"));
         assert_eq!(normalize_theme("blue"), None);
+    }
+
+    #[test]
+    fn test_prefs_git_identity_roundtrip_and_backward_compat() {
+        let legacy: Prefs = serde_json::from_str(r#"{"lang":"vi","theme":"dark"}"#).unwrap();
+        assert_eq!(legacy.git_user_name, None);
+        assert_eq!(legacy.git_user_email, None);
+
+        let populated = Prefs {
+            lang: Some("vi".into()),
+            theme: Some("dark".into()),
+            base_dir: Some(r"C:\Installers".into()),
+            git_user_name: Some("Trần Tiến".into()),
+            git_user_email: Some("tien@example.com".into()),
+        };
+        let json = serde_json::to_string(&populated).unwrap();
+        let back: Prefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.git_user_name.as_deref(), Some("Trần Tiến"));
+        assert_eq!(back.git_user_email.as_deref(), Some("tien@example.com"));
     }
 }

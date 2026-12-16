@@ -24,7 +24,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.1</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.2</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -182,7 +182,20 @@
       openFolder: 'Mở thư mục', install: 'Cài đặt', installingBtn: 'Đang cài...', waitingBtn: 'Đang chờ',
       empty: 'Không có ứng dụng nào khớp với bộ lọc hiện tại.',
       errFallback: 'Đã xảy ra lỗi khi cài đặt.',
-      m_registry: 'Windows Registry', m_directory: 'Thư mục cài đặt', m_path: 'Biến môi trường PATH'
+      m_registry: 'Windows Registry', m_directory: 'Thư mục cài đặt', m_path: 'Biến môi trường PATH',
+      gitSecTitle: 'Cấu hình Git toàn cục (git config --global)',
+      gitNamePh: 'Tên hiển thị khi commit (vd: Trần Văn Tiên)',
+      gitEmailPh: 'Email commit (vd: ten@example.com)',
+      gitSaveBtn: 'Lưu cấu hình',
+      gitSavingBtn: 'Đang lưu...',
+      gitSavedBadge: '✔ Đã lưu vào git config --global',
+      gitConfigured: 'Đã cấu hình sẵn trên máy',
+      gitUnsaved: 'Có thay đổi chưa lưu',
+      gitMissingHint: 'Chưa cấu hình user.name / user.email',
+      gitAutoApplyHint: 'Sẽ tự động áp dụng ngay sau khi cài Git xong',
+      gitRowMissing: 'Chưa cấu hình user.name / user.email (mở để nhập)',
+      gitRowWillApply: 'Sẽ cấu hình sau khi cài: {val}',
+      gitRowPreFill: 'Mở dòng để điền sẵn user.name & email trước khi cài'
     },
     en: {
       subtitle: 'Click a row to set its install folder',
@@ -216,7 +229,20 @@
       openFolder: 'Open folder', install: 'Install', installingBtn: 'Installing...', waitingBtn: 'Waiting',
       empty: 'No apps match the current filter.',
       errFallback: 'An error occurred during installation.',
-      m_registry: 'Windows Registry', m_directory: 'Install folder', m_path: 'PATH variable'
+      m_registry: 'Windows Registry', m_directory: 'Install folder', m_path: 'PATH variable',
+      gitSecTitle: 'Global Git identity (git config --global)',
+      gitNamePh: 'Commit author name (e.g. Tran Van Tien)',
+      gitEmailPh: 'Commit email (e.g. name@example.com)',
+      gitSaveBtn: 'Save config',
+      gitSavingBtn: 'Saving...',
+      gitSavedBadge: '✔ Saved to git config --global',
+      gitConfigured: 'Configured on this PC',
+      gitUnsaved: 'Unsaved changes',
+      gitMissingHint: 'user.name / user.email not configured yet',
+      gitAutoApplyHint: 'Will be applied automatically right after Git installs',
+      gitRowMissing: 'user.name / user.email not set (expand to configure)',
+      gitRowWillApply: 'Will apply after install: {val}',
+      gitRowPreFill: 'Expand to pre-fill user.name & email before install'
     }
   };
 
@@ -263,6 +289,10 @@
   const expandedIds = new Set();
   const focusedInputs = new Set();
   const userEditedInputs = new Set();
+  const focusedGitInputs = new Set();
+  const userEditedGitInputs = new Set();
+  let lastGitSavedSeq = 0;
+  let gitSavedFlashUntil = 0;
   let lastLogSeq = -1;
   const splashStart = performance.now();
   let splashDone = false;
@@ -365,6 +395,25 @@
           <button id="default-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-default"></button>
           <button id="reinstall-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-reinstall" style="display:none;"></button>
         </div>
+        ${id === 'git' ? `
+        <div class="drawer-git-section" id="git-cfg-section">
+          <div class="drawer-git-head">
+            <span class="drawer-git-title" id="git-sec-title"></span>
+            <span class="drawer-git-hint" id="git-cfg-hint"></span>
+          </div>
+          <div class="drawer-git-row">
+            <div class="git-input-wrap">
+              <label class="drawer-dir-label" for="git-name">user.name</label>
+              <input id="git-name" class="text-input" type="text" spellcheck="false" />
+            </div>
+            <div class="git-input-wrap">
+              <label class="drawer-dir-label" for="git-email">user.email</label>
+              <input id="git-email" class="text-input" type="email" spellcheck="false" />
+            </div>
+            <button id="btn-git-save" class="btn btn-cobalt btn-sm" type="button" style="display:none;"></button>
+          </div>
+          <div id="git-cfg-err" class="git-cfg-err" style="display:none;"></div>
+        </div>` : ''}
       </div>
     `;
 
@@ -405,8 +454,50 @@
       renderAll();
     });
     document.getElementById('reinstall-' + id).addEventListener('click', () => {
-      send({ cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) });
+      const payload = { cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) };
+      if (id === 'git') Object.assign(payload, gatherGitFields());
+      send(payload);
     });
+
+    if (id === 'git') {
+      const gitNameEl = document.getElementById('git-name');
+      const gitEmailEl = document.getElementById('git-email');
+      const gitSaveBtn = document.getElementById('btn-git-save');
+
+      const submitGitDraft = () => {
+        send({ cmd: 'set_git_draft', user_name: gitNameEl.value, user_email: gitEmailEl.value });
+      };
+      const submitGitSave = () => {
+        send({ cmd: 'save_git_config', user_name: gitNameEl.value, user_email: gitEmailEl.value });
+      };
+
+      [
+        ['name', gitNameEl],
+        ['email', gitEmailEl],
+      ].forEach(([key, el]) => {
+        el.addEventListener('focus', () => focusedGitInputs.add(key));
+        el.addEventListener('input', () => {
+          userEditedGitInputs.add(key);
+          renderAll();
+        });
+        el.addEventListener('blur', () => {
+          focusedGitInputs.delete(key);
+          submitGitDraft();
+          renderAll();
+        });
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            const gitApp = (latestState.apps || []).find((a) => a.app_id === 'git');
+            if (gitApp && gitApp.status_kind === 'installed') {
+              e.preventDefault();
+              submitGitSave();
+            }
+          }
+        });
+      });
+
+      gitSaveBtn.addEventListener('click', submitGitSave);
+    }
 
     return item;
   }
@@ -448,6 +539,15 @@
     const batchBtn = document.getElementById('btn-batch-install');
     batchBtn.disabled = validSelected.length === 0;
     batchBtn.querySelector('span').textContent = T('batch', { n: validSelected.length });
+  }
+
+  function gatherGitFields() {
+    const nameEl = document.getElementById('git-name');
+    const emailEl = document.getElementById('git-email');
+    return {
+      git_user_name: nameEl ? nameEl.value : (latestState.git_draft_name || ''),
+      git_user_email: emailEl ? emailEl.value : (latestState.git_draft_email || ''),
+    };
   }
 
   function gatherCustomDirs() {
@@ -496,6 +596,17 @@
     } else {
       wgChip.className = 'chip warn';
       wgText.textContent = T('wingetDirect');
+    }
+
+    const savedSeq = s.git_config_saved_seq || 0;
+    if (savedSeq > lastGitSavedSeq) {
+      lastGitSavedSeq = savedSeq;
+      userEditedGitInputs.clear();
+      gitSavedFlashUntil = performance.now() + 2600;
+      setTimeout(() => renderAll(), 2650);
+    }
+    if (s.git_config_error) {
+      expandedIds.add('git');
     }
 
     const apps = s.apps || [];
@@ -559,6 +670,75 @@
       document.getElementById('default-' + id).disabled = isLocked;
       document.getElementById('reinstall-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
 
+      let gitSigPart = '';
+      if (id === 'git') {
+        const gitNameEl = document.getElementById('git-name');
+        const gitEmailEl = document.getElementById('git-email');
+        if (!focusedGitInputs.has('name') && !userEditedGitInputs.has('name')) {
+          gitNameEl.value = s.git_user_name != null ? s.git_user_name : (s.git_draft_name || '');
+        }
+        if (!focusedGitInputs.has('email') && !userEditedGitInputs.has('email')) {
+          gitEmailEl.value = s.git_user_email != null ? s.git_user_email : (s.git_draft_email || '');
+        }
+        const gitLocked = isLocked || !!s.git_config_saving;
+        gitNameEl.disabled = gitLocked;
+        gitEmailEl.disabled = gitLocked;
+
+        const curName = gitNameEl.value.trim();
+        const curEmail = gitEmailEl.value.trim();
+        const liveName = (s.git_user_name || '').trim();
+        const liveEmail = (s.git_user_email || '').trim();
+        const gitDirty = curName !== liveName || curEmail !== liveEmail;
+        const flashActive = performance.now() < gitSavedFlashUntil;
+
+        const gitSaveBtn = document.getElementById('btn-git-save');
+        gitSaveBtn.style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
+        gitSaveBtn.disabled = gitLocked || (!gitDirty && (!!liveName || !!liveEmail)) || (!curName && !curEmail);
+        gitSaveBtn.textContent = s.git_config_saving ? T('gitSavingBtn') : T('gitSaveBtn');
+
+        document.getElementById('git-sec-title').textContent = T('gitSecTitle');
+        gitNameEl.placeholder = T('gitNamePh');
+        gitEmailEl.placeholder = T('gitEmailPh');
+
+        const hintEl = document.getElementById('git-cfg-hint');
+        if (a.status_kind === 'installed') {
+          if (flashActive) {
+            hintEl.className = 'drawer-git-hint ok';
+            hintEl.textContent = T('gitSavedBadge');
+          } else if (gitDirty) {
+            hintEl.className = 'drawer-git-hint warn';
+            hintEl.textContent = T('gitUnsaved');
+          } else if (liveName || liveEmail) {
+            hintEl.className = 'drawer-git-hint ok';
+            hintEl.textContent = T('gitConfigured');
+          } else {
+            hintEl.className = 'drawer-git-hint warn';
+            hintEl.textContent = T('gitMissingHint');
+          }
+        } else {
+          hintEl.className = 'drawer-git-hint';
+          hintEl.textContent = T('gitAutoApplyHint');
+        }
+
+        const gitErrEl = document.getElementById('git-cfg-err');
+        if (s.git_config_error) {
+          gitErrEl.style.display = 'block';
+          gitErrEl.textContent = s.git_config_error;
+        } else {
+          gitErrEl.style.display = 'none';
+        }
+
+        gitSigPart = [
+          liveName,
+          liveEmail,
+          curName,
+          curEmail,
+          s.git_config_saving ? '1' : '0',
+          s.git_config_error || '',
+          flashActive ? '1' : '0',
+        ].join('\u0002');
+      }
+
       const rowSig = [
         curLang,
         a.status_kind,
@@ -569,6 +749,7 @@
         pctVal === null ? '' : pctVal,
         a.error_text || '',
         effectiveDir,
+        gitSigPart,
       ].join('\u0001');
 
       if (rowEl.dataset.rowSig !== rowSig) {
@@ -600,10 +781,21 @@
         if (a.status_kind === 'installed') {
           chipEl.className = 'chip ready';
           chipTxt.textContent = T('chipInstalled');
+          let gitSubHtml = '';
+          if (id === 'git') {
+            const gn = (s.git_user_name || '').trim();
+            const ge = (s.git_user_email || '').trim();
+            if (gn || ge) {
+              const summary = [gn, ge ? `<${ge}>` : ''].filter(Boolean).join(' ');
+              gitSubHtml = `<div class="git-id-sub ok" title="${escapeHtml(summary)}">Git: ${escapeHtml(summary)}</div>`;
+            } else {
+              gitSubHtml = `<div class="git-id-sub warn">${escapeHtml(T('gitRowMissing'))}</div>`;
+            }
+          }
           infoEl.innerHTML = `<div class="info-main">
             <span class="ver-tag">${escapeHtml(versionLabel(a.version || ''))}</span>
             <span class="path-preview" title="${escapeHtml(a.install_dir || '')}">${escapeHtml(a.install_dir || '')}</span>
-          </div>`;
+          </div>${gitSubHtml}`;
           telVer.textContent = versionLabel(a.version || '');
           telVer.className = 'telemetry-value';
           telMethod.textContent = methodLabel(a.method);
@@ -615,9 +807,20 @@
           chipEl.className = 'chip warn';
           chipTxt.textContent = T('chipMissing');
           const targetPreview = effectiveDir ? T('target', { dir: effectiveDir }) : T('targetDefault');
+          let gitSubHtml = '';
+          if (id === 'git') {
+            const dn = (document.getElementById('git-name')?.value || s.git_draft_name || '').trim();
+            const de = (document.getElementById('git-email')?.value || s.git_draft_email || '').trim();
+            if (dn || de) {
+              const val = [dn, de ? `<${de}>` : ''].filter(Boolean).join(' ');
+              gitSubHtml = `<div class="git-id-sub" title="${escapeHtml(val)}">${escapeHtml(T('gitRowWillApply', { val }))}</div>`;
+            } else {
+              gitSubHtml = `<div class="git-id-sub">${escapeHtml(T('gitRowPreFill'))}</div>`;
+            }
+          }
           infoEl.innerHTML = `<div class="info-main">
             <span class="path-preview muted" title="${escapeHtml(targetPreview)}">${escapeHtml(targetPreview)}</span>
-          </div>`;
+          </div>${gitSubHtml}`;
           telVer.textContent = T('none');
           telVer.className = 'telemetry-value muted';
           telMethod.textContent = T('scanned3');
@@ -670,7 +873,11 @@
           btn.disabled = isBusy;
           btn.textContent = a.status_kind === 'installing' ? T('installingBtn')
             : (a.status_kind === 'queued' ? T('waitingBtn') : T('install'));
-          btn.onclick = () => send({ cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) });
+          btn.onclick = () => {
+            const payload = { cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) };
+            if (id === 'git') Object.assign(payload, gatherGitFields());
+            send(payload);
+          };
         }
         quickWrap.appendChild(btn);
       }
@@ -741,7 +948,7 @@
         targets.push({ app_id: a.app_id, custom_dir: dirEl ? dirEl.value : (a.custom_dir || ''), user_edited: userEditedInputs.has(a.app_id) });
       }
     }
-    if (targets.length > 0) send({ cmd: 'install_batch', targets });
+    if (targets.length > 0) send({ cmd: 'install_batch', targets, ...gatherGitFields() });
   });
 
   document.getElementById('chk-all').addEventListener('change', (e) => {

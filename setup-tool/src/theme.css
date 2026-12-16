@@ -1268,3 +1268,86 @@ html, body {
   text-overflow: ellipsis;
   user-select: text;
 }
+
+/* Git Global Identity Sub-row & Drawer Section */
+.git-id-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.git-id-sub.ok {
+  color: var(--ok-fg);
+}
+
+.git-id-sub.warn {
+  color: var(--warn-fg);
+}
+
+.drawer-git-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.drawer-git-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.drawer-git-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.drawer-git-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.drawer-git-hint.ok {
+  color: var(--ok-fg);
+}
+
+.drawer-git-hint.warn {
+  color: var(--warn-fg);
+}
+
+.drawer-git-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.git-input-wrap {
+  flex: 1 1 190px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.git-input-wrap .text-input {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--font-sans);
+}
+
+.git-cfg-err {
+  background: var(--rose-bg);
+  border: 1px solid var(--rose-border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: var(--err-banner-fg);
+  user-select: text;
+}
