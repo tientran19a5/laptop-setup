@@ -764,6 +764,8 @@ mod tests {
         let json = ctrl.to_json();
         assert!(json.contains("\"app_id\":\"vscode\""));
         assert!(json.contains("\"app_id\":\"anki\""));
+        assert!(json.contains("\"app_id\":\"git\""));
+        assert!(json.contains("\"app_id\":\"steam\""));
         // Verify non-busy items can be queued when status is NotInstalled
         ctrl.items[0].status = DetectionStatus::NotInstalled;
         ctrl.items[1].status = DetectionStatus::NotInstalled;

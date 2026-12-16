@@ -191,18 +191,32 @@ struct GhAsset {
     browser_download_url: String,
 }
 
-/// Extracts a matching `"browser_download_url": "https://...<suffix>"` from GitHub Release JSON.
-pub fn extract_github_asset_url(json: &str, suffix: &str) -> Option<String> {
+/// Builds NSIS silent arguments (`/S` + trailing unquoted `/D=<dir>`).
+pub fn build_nsis_args(custom_dir: Option<&str>) -> (String, Option<String>) {
+    if let Some(dir) = custom_dir.map(str::trim).filter(|d| !d.is_empty()) {
+        let d_arg = format!("/D={}", dir);
+        (format!("/S {}", d_arg), Some(d_arg))
+    } else {
+        ("/S".to_string(), None)
+    }
+}
+
+/// Extracts a matching `"browser_download_url": ".../<prefix>...<suffix>"` from GitHub Release JSON.
+pub fn extract_github_asset_url(json: &str, prefix: &str, suffix: &str) -> Option<String> {
     let release: GhRelease = serde_json::from_str(json).ok()?;
+    let prefix_lower = prefix.to_ascii_lowercase();
     let suffix_lower = suffix.to_ascii_lowercase();
     release
         .assets
         .into_iter()
         .map(|a| a.browser_download_url)
-        .find(|url| url.to_ascii_lowercase().ends_with(&suffix_lower))
+        .find(|url| {
+            let fname = url.rsplit('/').next().unwrap_or(url).to_ascii_lowercase();
+            fname.starts_with(&prefix_lower) && fname.ends_with(&suffix_lower)
+        })
 }
 
-fn resolve_github_latest_url(api_url: &str, suffix: &str) -> Option<String> {
+fn resolve_github_latest_url(api_url: &str, prefix: &str, suffix: &str) -> Option<String> {
     let out = Command::new("curl.exe")
         .args([
             "-sL",
@@ -222,7 +236,7 @@ fn resolve_github_latest_url(api_url: &str, suffix: &str) -> Option<String> {
         return None;
     }
     let body = String::from_utf8_lossy(&out.stdout);
-    extract_github_asset_url(&body, suffix)
+    extract_github_asset_url(&body, prefix, suffix)
 }
 
 pub fn scan_all_async(targets: Vec<(&'static AppSpec, String)>, bus: EventBus) {
@@ -355,14 +369,11 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                         wg_args.push(dir.to_string());
                     }
                 }
-                InstallerKind::StandardSilent { extra_args, .. } => {
-                    if let Some(dir) = dir_hint {
-                        wg_args.push("--location".to_string());
-                        wg_args.push(dir.to_string());
-                    }
-                    if !extra_args.is_empty() {
+                InstallerKind::Nsis => {
+                    if dir_hint.is_some() {
+                        let (winget_override, _) = build_nsis_args(dir_hint);
                         wg_args.push("--override".to_string());
-                        wg_args.push(extra_args.join(" "));
+                        wg_args.push(winget_override);
                     }
                 }
             }
@@ -440,7 +451,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
 
         // Attempt 2: Resilient Multi-Mirror Direct Download
         let mut candidate_urls: Vec<String> = Vec::new();
-        if let Some((api_url, suffix)) = spec.github_latest_asset {
+        if let Some((api_url, prefix, suffix)) = spec.github_latest_asset {
             bus.push(WorkerEvent::StatusUpdated {
                 app_id: spec.id.to_string(),
                 status: DetectionStatus::Installing {
@@ -448,7 +459,7 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                     percent: Some(2),
                 },
             });
-            if let Some(latest_url) = resolve_github_latest_url(api_url, suffix) {
+            if let Some(latest_url) = resolve_github_latest_url(api_url, prefix, suffix) {
                 candidate_urls.push(latest_url);
             }
         }
@@ -503,17 +514,14 @@ pub fn install_app_async(spec: &'static AppSpec, custom_dir_raw: String, bus: Ev
                 }
                 cmd.creation_flags(CREATE_NO_WINDOW).output()
             }
-            InstallerKind::StandardSilent {
-                dir_arg_prefix,
-                extra_args,
-            } => {
+            InstallerKind::Nsis => {
+                let (_, raw_dir) = build_nsis_args(dir_hint);
                 let mut cmd = Command::new(&temp_path);
-                if let (Some(prefix), Some(dir)) = (dir_arg_prefix, dir_hint) {
-                    cmd.arg(format!("{}{}", prefix, dir));
+                cmd.arg("/S");
+                if let Some(d_arg) = raw_dir {
+                    cmd.raw_arg(d_arg);
                 }
-                cmd.args(extra_args)
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output()
+                cmd.creation_flags(CREATE_NO_WINDOW).output()
             }
         };
 
@@ -882,9 +890,35 @@ mod tests {
             ]
         }"#;
         assert_eq!(
-            extract_github_asset_url(sample, "-win-x64.msi"),
+            extract_github_asset_url(sample, "anki-", "-win-x64.msi"),
             Some("https://github.com/ankitects/anki/releases/download/26.11/anki-26.11-win-x64.msi".to_string())
         );
+    }
+
+    #[test]
+    fn test_extract_github_asset_url_matches_prefix_and_suffix() {
+        let sample = r#"{
+            "assets": [
+                {"browser_download_url": "https://github.com/git-for-windows/git/releases/download/v2.56.1/PortableGit-2.56.1.2-64-bit.7z.exe"},
+                {"browser_download_url": "https://github.com/git-for-windows/git/releases/download/v2.56.1/BusyBox-64-bit.exe"},
+                {"browser_download_url": "https://github.com/git-for-windows/git/releases/download/v2.56.1/Git-2.56.1.2-64-bit.exe"}
+            ]
+        }"#;
+        assert_eq!(
+            extract_github_asset_url(sample, "git-", "-64-bit.exe"),
+            Some("https://github.com/git-for-windows/git/releases/download/v2.56.1/Git-2.56.1.2-64-bit.exe".to_string())
+        );
+    }
+
+    #[test]
+    fn test_build_nsis_args() {
+        let (wg, raw) = build_nsis_args(Some(r"C:\Program Files (x86)\Steam"));
+        assert_eq!(wg, r"/S /D=C:\Program Files (x86)\Steam");
+        assert_eq!(raw, Some(r"/D=C:\Program Files (x86)\Steam".to_string()));
+
+        let (wg_none, raw_none) = build_nsis_args(None);
+        assert_eq!(wg_none, "/S");
+        assert_eq!(raw_none, None);
     }
 
     #[test]

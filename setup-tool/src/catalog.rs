@@ -4,11 +4,7 @@ pub const DEFAULT_BASE_DIR: &str = r"C:\Installers";
 pub enum InstallerKind {
     InnoSetup { merge_tasks: &'static str },
     WixMsi { location_prop: &'static str },
-    #[allow(dead_code)]
-    StandardSilent {
-        dir_arg_prefix: Option<&'static str>,
-        extra_args: &'static [&'static str],
-    },
+    Nsis,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -33,7 +29,7 @@ pub struct AppSpec {
     pub cli_cmd: &'static str,
     pub package_json_rel_path: Option<&'static str>,
     pub dist_info_pkg: Option<(&'static [&'static str], &'static str)>,
-    pub github_latest_asset: Option<(&'static str, &'static str)>,
+    pub github_latest_asset: Option<(&'static str, &'static str, &'static str)>,
     pub direct_download_urls: &'static [&'static str],
     pub installer_filename: &'static str,
     pub installer_kind: InstallerKind,
@@ -121,6 +117,7 @@ pub const APPS: &[AppSpec] = &[
         dist_info_pkg: Some((&["app", "app_packages"], "anki")),
         github_latest_asset: Some((
             "https://api.github.com/repos/ankitects/anki/releases/latest",
+            "anki-",
             "-win-x64.msi",
         )),
         direct_download_urls: &[
@@ -130,5 +127,80 @@ pub const APPS: &[AppSpec] = &[
         installer_kind: InstallerKind::WixMsi {
             location_prop: "INSTALLFOLDER",
         },
+    },
+    AppSpec {
+        id: "git",
+        name: "Git",
+        icon_svg: include_str!("../assets/icons/git.svg"),
+        publisher: "The Git Development Community",
+        category: "Quản lý phiên bản mã nguồn",
+        category_en: "Version control system",
+        description: "Hệ thống quản lý phiên bản phân tán chuẩn công nghiệp, đi kèm Git Bash, Git Credential Manager và tích hợp sẵn vào PATH.",
+        description_en: "Distributed version control system bundled with Git Bash, Git Credential Manager, and automatic PATH integration.",
+        winget_id: "Git.Git",
+        default_custom_dir: r"C:\Installers\Git",
+        folder_leaf_name: "Git",
+        uninstall_reg_subkeys: &[
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1",
+        ],
+        uninstall_name_prefixes: &["Git"],
+        standard_dirs: &[
+            r"C:\Installers\Git",
+            r"C:\Resources\Applications\Git",
+            r"%ProgramFiles%\Git",
+            r"%LOCALAPPDATA%\Programs\Git",
+            r"%ProgramFiles(x86)%\Git",
+        ],
+        exe_rel_path: r"cmd\git.exe",
+        cli_shim_rel_paths: &[r"cmd\git.exe", r"bin\git.exe"],
+        cli_cmd: "git.exe",
+        package_json_rel_path: None,
+        dist_info_pkg: None,
+        github_latest_asset: Some((
+            "https://api.github.com/repos/git-for-windows/git/releases/latest",
+            "git-",
+            "-64-bit.exe",
+        )),
+        direct_download_urls: &[
+            "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe",
+        ],
+        installer_filename: "GitSetup-x64.exe",
+        installer_kind: InstallerKind::InnoSetup { merge_tasks: "" },
+    },
+    AppSpec {
+        id: "steam",
+        name: "Steam",
+        icon_svg: include_str!("../assets/icons/steam.svg"),
+        publisher: "Valve",
+        category: "Nền tảng trò chơi (Gaming)",
+        category_en: "Gaming platform",
+        description: "Nền tảng phân phối và quản lý thư viện trò chơi bản quyền của Valve, hỗ trợ Steam Cloud và tự động cập nhật.",
+        description_en: "Valve's digital game distribution platform and library manager with Steam Cloud sync and automatic updates.",
+        winget_id: "Valve.Steam",
+        default_custom_dir: r"C:\Installers\Steam",
+        folder_leaf_name: "Steam",
+        uninstall_reg_subkeys: &[
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Steam",
+        ],
+        uninstall_name_prefixes: &["Steam"],
+        standard_dirs: &[
+            r"C:\Installers\Steam",
+            r"C:\Resources\Applications\Steam",
+            r"%ProgramFiles(x86)%\Steam",
+            r"%ProgramFiles%\Steam",
+        ],
+        exe_rel_path: "steam.exe",
+        cli_shim_rel_paths: &[],
+        cli_cmd: "steam.exe",
+        package_json_rel_path: None,
+        dist_info_pkg: None,
+        github_latest_asset: None,
+        direct_download_urls: &[
+            "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe",
+            "https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe",
+            "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe",
+        ],
+        installer_filename: "SteamSetup.exe",
+        installer_kind: InstallerKind::Nsis,
     },
 ];

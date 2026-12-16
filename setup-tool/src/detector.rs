@@ -123,6 +123,17 @@ fn read_version_from_dir(dir: &Path, spec: &AppSpec) -> Option<String> {
     None
 }
 
+pub fn parse_cli_version_line(stdout: &str) -> Option<String> {
+    let first_line = stdout.lines().find(|l| !l.trim().is_empty())?.trim();
+    for token in first_line.split_whitespace() {
+        let ver = token.trim_start_matches('v');
+        if ver.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && ver.contains('.') {
+            return Some(ver.to_string());
+        }
+    }
+    None
+}
+
 fn run_cli_version(cli_path: &Path) -> Option<String> {
     let output = Command::new("cmd.exe")
         .args(["/C", &cli_path.to_string_lossy(), "--version"])
@@ -135,21 +146,7 @@ fn run_cli_version(cli_path: &Path) -> Option<String> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let first_line = stdout.lines().next().unwrap_or("").trim();
-    if first_line.is_empty() {
-        return None;
-    }
-    let looks_like_version = first_line
-        .chars()
-        .next()
-        .map(|c| c.is_ascii_digit())
-        .unwrap_or(false)
-        && first_line.contains('.');
-    if looks_like_version {
-        Some(first_line.to_string())
-    } else {
-        None
-    }
+    parse_cli_version_line(&stdout)
 }
 
 fn verify_install_dir(dir: &Path, spec: &AppSpec) -> Option<(String, String, String)> {
@@ -276,7 +273,7 @@ fn detect_layer1a_exact_keys(spec: &AppSpec) -> Option<DetectionStatus> {
     for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         for subkey in spec.uninstall_reg_subkeys {
             let candidate_dir = reg_read_string(root, subkey, "InstallLocation")
-                .map(|s| PathBuf::from(s.trim().trim_matches('"')))
+                .map(|s| PathBuf::from(s.trim().trim_matches('"').trim_end_matches(['\\', '/'])))
                 .or_else(|| {
                     reg_read_string(root, subkey, "DisplayIcon")
                         .and_then(|icon| parse_display_icon_dir(&icon))
@@ -313,7 +310,7 @@ fn detect_layer1b_entries(spec: &AppSpec, entries: &[UninstallEntry]) -> Option<
         let candidate_dir = entry
             .install_location
             .as_deref()
-            .map(|s| PathBuf::from(s.trim().trim_matches('"')))
+            .map(|s| PathBuf::from(s.trim().trim_matches('"').trim_end_matches(['\\', '/'])))
             .or_else(|| {
                 entry
                     .display_icon
@@ -378,7 +375,7 @@ fn detect_layer3_path(spec: &AppSpec, path_dirs: &[PathBuf]) -> Option<Detection
         let root_candidate = if p
             .file_name()
             .and_then(|n| n.to_str())
-            .map(|n| n.eq_ignore_ascii_case("bin"))
+            .map(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("cmd"))
             .unwrap_or(false)
         {
             p.parent().map(|parent| parent.to_path_buf()).unwrap_or_else(|| p.clone())
@@ -546,5 +543,15 @@ mod tests {
         assert!(matches_uninstall_prefix("Anki (x64)", &["Anki"]));
         assert!(!matches_uninstall_prefix("AnkiDroid", &["Anki"]));
         assert!(!matches_uninstall_prefix("AnkiConnect", &["Anki"]));
+    }
+
+    #[test]
+    fn test_parse_cli_version_line() {
+        assert_eq!(parse_cli_version_line("1.151.0\r\n"), Some("1.151.0".to_string()));
+        assert_eq!(
+            parse_cli_version_line("git version 2.56.1.windows.2\n"),
+            Some("2.56.1.windows.2".to_string())
+        );
+        assert_eq!(parse_cli_version_line("no version here"), None);
     }
 }
