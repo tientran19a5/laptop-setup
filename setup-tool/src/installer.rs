@@ -53,6 +53,11 @@ pub enum WorkerEvent {
     },
     SelfUpdateFailed(String),
     SelfUpdateRelaunching,
+    WizardProgress {
+        step: String,
+        percent: u8,
+    },
+    WizardFinished(Result<(), String>),
 }
 
 #[derive(Clone, Default)]

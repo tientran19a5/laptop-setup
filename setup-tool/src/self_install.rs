@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::{null, null_mut};
 
+use crate::detector::normalize_selected_install_dir;
+use crate::installer::{sanitize_custom_dir, EventBus, WorkerEvent};
 use crate::win32::{
     reg_read_string, to_wide, DWORD, HKEY, HKEY_CURRENT_USER, HWND, IDOK, KEY_SET_VALUE,
     MB_ICONINFORMATION, MB_OKCANCEL, REG_SZ, UINT,
@@ -15,6 +17,16 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const REG_DWORD: DWORD = 4;
 const KEY_WRITE: DWORD = 0x0002_0006;
 const UNINSTALL_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\LaptopSetup";
+const LEGACY_LOCAL_SUBPATH: &str = r"Programs\Laptop Setup";
+pub const DEFAULT_WIZARD_INSTALL_DIR: &str = r"C:\Installers\Laptop Setup";
+
+#[derive(Debug, Clone)]
+pub struct WizardInstallOptions {
+    pub install_dir: String,
+    pub desktop_shortcut: bool,
+    pub start_menu_shortcut: bool,
+    pub auto_start: bool,
+}
 
 #[link(name = "advapi32")]
 extern "system" {
@@ -46,34 +58,85 @@ extern "system" {
     fn MessageBoxW(hwnd: HWND, lpText: *const u16, lpCaption: *const u16, uType: UINT) -> i32;
 }
 
-pub fn install_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|base| PathBuf::from(base).join("Programs").join("Laptop Setup"))
+pub fn registered_install_dir() -> Option<PathBuf> {
+    let raw = reg_read_string(HKEY_CURRENT_USER, UNINSTALL_SUBKEY, "InstallLocation")?;
+    let trimmed = raw
+        .trim()
+        .trim_matches('"')
+        .trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(trimmed))
+}
+
+pub fn default_wizard_install_dir() -> String {
+    if let Some(dir) = registered_install_dir() {
+        let s = dir.to_string_lossy().to_string();
+        if !s
+            .to_ascii_lowercase()
+            .ends_with(r"\appdata\local\programs\laptop setup")
+        {
+            return s;
+        }
+    }
+    DEFAULT_WIZARD_INSTALL_DIR.to_string()
 }
 
 pub fn installed_exe_path() -> Option<PathBuf> {
-    install_dir().map(|d| d.join("Laptop Setup.exe"))
+    registered_install_dir().map(|d| d.join("Laptop Setup.exe"))
 }
 
-pub fn is_installed() -> bool {
-    let Some(exe) = installed_exe_path() else {
-        return false;
-    };
-    exe.is_file() && reg_read_string(HKEY_CURRENT_USER, UNINSTALL_SUBKEY, "DisplayName").is_some()
-}
-
-pub fn is_running_from_installed() -> bool {
-    let (Ok(cur), Some(target)) = (std::env::current_exe(), installed_exe_path()) else {
-        return false;
-    };
-    if let (Ok(c1), Ok(c2)) = (fs::canonicalize(&cur), fs::canonicalize(&target)) {
+fn paths_equal(a: &Path, b: &Path) -> bool {
+    if let (Ok(c1), Ok(c2)) = (fs::canonicalize(a), fs::canonicalize(b)) {
         return c1 == c2;
     }
     let norm = |p: &Path| {
         let s = p.to_string_lossy();
         s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
     };
-    norm(&cur).eq_ignore_ascii_case(&norm(&target))
+    norm(a).eq_ignore_ascii_case(&norm(b))
+}
+
+pub fn is_running_from_installed() -> bool {
+    let (Ok(cur), Some(target)) = (std::env::current_exe(), installed_exe_path()) else {
+        return false;
+    };
+    target.is_file() && paths_equal(&cur, &target)
+}
+
+pub fn sibling_base_dir_from_installed() -> Option<String> {
+    if !is_running_from_installed() {
+        return None;
+    }
+    let cur = std::env::current_exe().ok()?;
+    let parent = cur.parent()?.parent()?;
+    let s = parent.to_string_lossy().trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+pub fn capture_launch_dir_if_external() -> Option<String> {
+    if is_running_from_installed() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let parent = exe.parent()?;
+    let dir = parent.to_string_lossy().trim().to_string();
+    if dir.is_empty() {
+        return None;
+    }
+    let temp = std::env::temp_dir()
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    if !temp.is_empty() && dir.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(&temp) {
+        return None;
+    }
+    Some(dir)
 }
 
 fn reg_write_sz(hkey: HKEY, name: &str, value: &str) -> bool {
@@ -160,7 +223,7 @@ fn write_uninstall_entry(install_dir: &Path, exe_path: &Path) -> Result<(), Stri
 
 pub fn refresh_installed_version_if_applicable() {
     if is_running_from_installed() {
-        if let (Some(dir), Some(exe)) = (install_dir(), installed_exe_path()) {
+        if let (Some(dir), Some(exe)) = (registered_install_dir(), installed_exe_path()) {
             let _ = write_uninstall_entry(&dir, &exe);
         }
     }
@@ -170,23 +233,37 @@ fn ps_escape(s: &str) -> String {
     s.replace('\'', "''")
 }
 
-fn create_shortcuts(exe_path: &Path, install_dir: &Path) -> Result<(), String> {
+fn apply_shortcuts(
+    exe_path: &Path,
+    install_dir: &Path,
+    desktop: bool,
+    start_menu: bool,
+) -> Result<(), String> {
     let exe_esc = ps_escape(&exe_path.to_string_lossy());
     let dir_esc = ps_escape(&install_dir.to_string_lossy());
+    let desk_flag = if desktop { "$true" } else { "$false" };
+    let start_flag = if start_menu { "$true" } else { "$false" };
     let script = format!(
         "$ws = New-Object -ComObject WScript.Shell; \
-         foreach ($sp in @('Desktop', 'Programs')) {{ \
-           $dir = [Environment]::GetFolderPath($sp); \
+         $targets = @(@('Desktop', {desk}), @('Programs', {start})); \
+         foreach ($t in $targets) {{ \
+           $dir = [Environment]::GetFolderPath($t[0]); \
            if ($dir) {{ \
              $lnk = Join-Path $dir 'Laptop Setup.lnk'; \
-             $sc = $ws.CreateShortcut($lnk); \
-             $sc.TargetPath = '{exe}'; \
-             $sc.WorkingDirectory = '{wd}'; \
-             $sc.IconLocation = '{exe},0'; \
-             $sc.Description = 'Laptop Setup'; \
-             $sc.Save(); \
+             if ($t[1]) {{ \
+               $sc = $ws.CreateShortcut($lnk); \
+               $sc.TargetPath = '{exe}'; \
+               $sc.WorkingDirectory = '{wd}'; \
+               $sc.IconLocation = '{exe},0'; \
+               $sc.Description = 'Laptop Setup'; \
+               $sc.Save(); \
+             }} else {{ \
+               Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue; \
+             }} \
            }} \
          }}",
+        desk = desk_flag,
+        start = start_flag,
         exe = exe_esc,
         wd = dir_esc
     );
@@ -240,142 +317,170 @@ fn remove_shortcuts() {
         .output();
 }
 
-pub fn install_binary_and_registry_fast() -> Result<PathBuf, String> {
-    let dir = install_dir().ok_or_else(|| {
-        crate::tr!(
-            "Không tìm thấy thư mục %LOCALAPPDATA%.",
-            "Could not locate %LOCALAPPDATA%."
-        )
-    })?;
-    let target_exe = installed_exe_path().ok_or_else(|| {
-        crate::tr!(
-            "Không xác định được đường dẫn cài đặt.",
-            "Could not determine install path."
-        )
-    })?;
-
-    fs::create_dir_all(&dir).map_err(|e| {
-        crate::tr!(
-            "Không thể tạo thư mục {}: {}",
-            "Could not create folder {}: {}",
-            dir.display(),
-            e
-        )
-    })?;
-
-    if !is_running_from_installed() {
-        let cur_exe = std::env::current_exe().map_err(|e| {
-            crate::tr!(
-                "Không đọc được file thực thi hiện tại: {}",
-                "Could not read current executable: {}",
-                e
-            )
-        })?;
-        fs::copy(&cur_exe, &target_exe).map_err(|e| {
-            crate::tr!(
-                "Không thể chép file vào {} (hãy đóng bản Laptop Setup đang chạy ngầm nếu có): {}",
-                "Could not copy executable to {} (close any running Laptop Setup instance first): {}",
-                target_exe.display(),
-                e
-            )
-        })?;
-    }
-
-    write_uninstall_entry(&dir, &target_exe)?;
-
-    if crate::tray::is_auto_start_enabled() {
-        let _ = crate::tray::set_auto_start_enabled(true);
-    }
-
-    Ok(target_exe)
-}
-
-pub fn install_to_pc() -> Result<PathBuf, String> {
-    let target_exe = install_binary_and_registry_fast()?;
-    if let Some(dir) = install_dir() {
-        create_shortcuts(&target_exe, &dir)?;
-    }
-    Ok(target_exe)
-}
-
-pub fn ensure_shortcuts_async() {
-    let (Some(dir), Some(exe)) = (install_dir(), installed_exe_path()) else {
+fn cleanup_legacy_localappdata_copy(chosen_dir: &Path) {
+    let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") else {
         return;
     };
-    if !exe.is_file() {
+    let legacy_dir = PathBuf::from(local_appdata).join(LEGACY_LOCAL_SUBPATH);
+    if !legacy_dir.is_dir() || paths_equal(&legacy_dir, chosen_dir) {
         return;
     }
-    std::thread::spawn(move || {
-        let _ = create_shortcuts(&exe, &dir);
-    });
+    let _ = fs::remove_file(legacy_dir.join("Laptop Setup.exe"));
+    let _ = fs::remove_file(legacy_dir.join("Laptop Setup.exe.old"));
+    let _ = fs::remove_dir(&legacy_dir);
 }
 
-pub fn capture_launch_dir_if_external() -> Option<String> {
-    if is_running_from_installed() {
-        return None;
-    }
-    let exe = std::env::current_exe().ok()?;
-    let parent = exe.parent()?;
-    let dir = parent.to_string_lossy().trim().to_string();
-    if dir.is_empty() {
-        return None;
-    }
-    let temp = std::env::temp_dir()
-        .to_string_lossy()
-        .trim_end_matches(['\\', '/'])
-        .to_string();
-    if !temp.is_empty() && dir.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(&temp) {
-        return None;
-    }
-    Some(dir)
-}
-
-/// When launched from outside `%LOCALAPPDATA%\Programs\Laptop Setup\Laptop Setup.exe`
-/// (e.g. straight from `Downloads`), silently installs itself, creates Desktop & Start Menu
-/// shortcuts, registers Windows Uninstall metadata, spawns the installed `Laptop Setup.exe`,
-/// and returns `true` so the launcher process can exit immediately.
-pub fn auto_install_and_relaunch() -> bool {
-    if is_running_from_installed() {
-        return false;
-    }
-
-    if let Some(dir) = capture_launch_dir_if_external() {
-        let mut prefs = crate::i18n::load_prefs();
-        prefs.launch_dir = Some(dir);
-        crate::i18n::save_prefs(&prefs);
-    }
-
-    // If an older installed instance is running in the tray, ask it to close so the exe can be updated.
-    crate::tray::request_existing_exit();
-    let mut installed_exe = None;
-    for attempt in 0..8 {
-        match install_binary_and_registry_fast() {
-            Ok(exe) => {
-                installed_exe = Some(exe);
-                break;
-            }
-            Err(_) if attempt + 1 < 8 => {
-                std::thread::sleep(std::time::Duration::from_millis(150));
-            }
-            Err(_) => return false,
+pub fn run_wizard_install_async(opts: WizardInstallOptions, bus: EventBus) {
+    let sanitized = match sanitize_custom_dir(&opts.install_dir) {
+        Ok(Some(d)) => d,
+        Ok(None) => {
+            bus.push(WorkerEvent::WizardFinished(Err(crate::tr!(
+                "Vui lòng chọn thư mục cài đặt hợp lệ.",
+                "Please choose a valid destination folder."
+            ))));
+            return;
         }
-    }
-
-    let Some(exe) = installed_exe else {
-        return false;
+        Err(err) => {
+            bus.push(WorkerEvent::WizardFinished(Err(err)));
+            return;
+        }
     };
+    let target_dir_str = normalize_selected_install_dir(&sanitized, "Laptop Setup");
 
-    Command::new(&exe)
-        .arg("--restarted")
-        .spawn()
-        .is_ok()
+    std::thread::spawn(move || {
+        bus.push(WorkerEvent::WizardProgress {
+            step: crate::tr!(
+                "Đang đóng tiến trình cũ & chuẩn bị thư mục...",
+                "Closing running instance & preparing folder..."
+            ),
+            percent: 15,
+        });
+
+        let target_dir = PathBuf::from(&target_dir_str);
+        crate::tray::request_existing_exit();
+        cleanup_legacy_localappdata_copy(&target_dir);
+
+        if let Err(e) = fs::create_dir_all(&target_dir) {
+            bus.push(WorkerEvent::WizardFinished(Err(crate::tr!(
+                "Không thể tạo thư mục {}: {}",
+                "Could not create folder {}: {}",
+                target_dir.display(),
+                e
+            ))));
+            return;
+        }
+
+        bus.push(WorkerEvent::WizardProgress {
+            step: crate::tr!(
+                "Đang cài đặt Laptop Setup.exe...",
+                "Installing Laptop Setup.exe..."
+            ),
+            percent: 45,
+        });
+
+        let target_exe = target_dir.join("Laptop Setup.exe");
+        let cur_exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(e) => {
+                bus.push(WorkerEvent::WizardFinished(Err(crate::tr!(
+                    "Không đọc được file thực thi hiện tại: {}",
+                    "Could not read current executable: {}",
+                    e
+                ))));
+                return;
+            }
+        };
+
+        if !paths_equal(&cur_exe, &target_exe) {
+            let mut copy_err = None;
+            for attempt in 0..6 {
+                match fs::copy(&cur_exe, &target_exe) {
+                    Ok(_) => {
+                        copy_err = None;
+                        break;
+                    }
+                    Err(e) if attempt + 1 < 6 => {
+                        copy_err = Some(e);
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                    }
+                    Err(e) => {
+                        copy_err = Some(e);
+                    }
+                }
+            }
+            if let Some(e) = copy_err {
+                bus.push(WorkerEvent::WizardFinished(Err(crate::tr!(
+                    "Không thể chép file vào {} (hãy đóng bản đang chạy nếu có): {}",
+                    "Could not copy executable to {} (close any running instance first): {}",
+                    target_exe.display(),
+                    e
+                ))));
+                return;
+            }
+        }
+
+        if let Err(err) = write_uninstall_entry(&target_dir, &target_exe) {
+            bus.push(WorkerEvent::WizardFinished(Err(err)));
+            return;
+        }
+
+        bus.push(WorkerEvent::WizardProgress {
+            step: crate::tr!(
+                "Đang thiết lập lối tắt Desktop & Start Menu...",
+                "Configuring Desktop & Start Menu shortcuts..."
+            ),
+            percent: 75,
+        });
+
+        if let Err(err) = apply_shortcuts(
+            &target_exe,
+            &target_dir,
+            opts.desktop_shortcut,
+            opts.start_menu_shortcut,
+        ) {
+            bus.push(WorkerEvent::WizardFinished(Err(err)));
+            return;
+        }
+
+        let _ = crate::tray::set_auto_start_enabled(opts.auto_start);
+
+        let mut prefs = crate::i18n::load_prefs();
+        if let Some(parent) = target_dir.parent() {
+            let p_str = parent.to_string_lossy().trim().to_string();
+            if !p_str.is_empty() {
+                prefs.launch_dir = Some(p_str);
+            }
+        }
+        prefs.base_dir = None;
+        crate::i18n::save_prefs(&prefs);
+
+        bus.push(WorkerEvent::WizardProgress {
+            step: crate::tr!(
+                "Hoàn tất! Đang khởi chạy Laptop Setup...",
+                "Complete! Launching Laptop Setup..."
+            ),
+            percent: 100,
+        });
+
+        if let Err(e) = Command::new(&target_exe).arg("--restarted").spawn() {
+            bus.push(WorkerEvent::WizardFinished(Err(crate::tr!(
+                "Đã cài xong nhưng không khởi chạy được ứng dụng: {}",
+                "Installed, but could not launch the application: {}",
+                e
+            ))));
+            return;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        bus.push(WorkerEvent::WizardFinished(Ok(())));
+    });
 }
 
 pub fn run_uninstall_interactive() {
     let title = to_wide("Laptop Setup");
     let body = to_wide(&crate::tr!(
-        "Gỡ cài đặt Laptop Setup khỏi máy tính (xóa shortcut Desktop, Start Menu và thư mục cài đặt)?",
-        "Uninstall Laptop Setup from this PC (removes Desktop & Start Menu shortcuts and install folder)?"
+        "Gỡ cài đặt Laptop Setup khỏi máy tính (xóa shortcut Desktop, Start Menu và Laptop Setup.exe)?",
+        "Uninstall Laptop Setup from this PC (removes Desktop & Start Menu shortcuts and Laptop Setup.exe)?"
     ));
     let res = unsafe {
         MessageBoxW(
@@ -389,6 +494,12 @@ pub fn run_uninstall_interactive() {
         return;
     }
 
+    let install_dir = registered_install_dir().or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    });
+
     crate::tray::request_existing_exit();
     std::thread::sleep(std::time::Duration::from_millis(250));
 
@@ -400,10 +511,11 @@ pub fn run_uninstall_interactive() {
         RegDeleteKeyW(HKEY_CURRENT_USER, subkey_w.as_ptr());
     }
 
-    if let Some(dir) = install_dir() {
+    if let Some(dir) = install_dir {
+        let dir_s = dir.to_string_lossy();
         let cmd_str = format!(
-            "ping 127.0.0.1 -n 2 >nul & rmdir /S /Q \"{}\"",
-            dir.to_string_lossy()
+            "ping 127.0.0.1 -n 2 >nul & del /F /Q \"{0}\\Laptop Setup.exe\" \"{0}\\Laptop Setup.exe.old\" 2>nul & rmdir \"{0}\" 2>nul",
+            dir_s
         );
         let _ = Command::new("cmd.exe")
             .args(["/C", &cmd_str])
@@ -414,13 +526,19 @@ pub fn run_uninstall_interactive() {
 
 #[cfg(test)]
 mod tests {
-    use super::installed_exe_path;
+    use super::DEFAULT_WIZARD_INSTALL_DIR;
+    use crate::detector::normalize_selected_install_dir;
 
     #[test]
-    fn test_installed_exe_path_uses_laptop_setup_name() {
-        if let Some(p) = installed_exe_path() {
-            let s = p.to_string_lossy().replace('/', "\\");
-            assert!(s.ends_with(r"Laptop Setup\Laptop Setup.exe"));
-        }
+    fn test_wizard_install_dir_normalization() {
+        assert_eq!(DEFAULT_WIZARD_INSTALL_DIR, r"C:\Installers\Laptop Setup");
+        assert_eq!(
+            normalize_selected_install_dir(r"C:\Installers", "Laptop Setup"),
+            r"C:\Installers\Laptop Setup"
+        );
+        assert_eq!(
+            normalize_selected_install_dir(r"D:\Apps\Laptop Setup", "Laptop Setup"),
+            r"D:\Apps\Laptop Setup"
+        );
     }
 }

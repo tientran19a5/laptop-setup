@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="__LANG__" data-theme="__THEME__">
+<html lang="__LANG__" data-theme="__THEME__" data-mode="__MODE__">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -16,6 +16,71 @@
     <div class="splash-status" id="splash-status"></div>
   </div>
 
+  <div class="wizard-shell" id="wizard-shell">
+    <div class="wiz-head">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="logo"><use href="#app-logo"></use></svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1 class="brand-title" data-i18n="wizTitle"></h1>
+            <span class="app-ver-tag" id="wiz-ver">v0.4.12</span>
+          </div>
+          <div class="brand-subtitle" data-i18n="wizSub"></div>
+        </div>
+      </div>
+      <div class="seg" role="group" aria-label="Language">
+        <button class="seg-btn" data-lang="en" type="button">EN</button>
+        <button class="seg-btn" data-lang="vi" type="button">VI</button>
+      </div>
+    </div>
+
+    <div class="wiz-body">
+      <div class="wiz-card">
+        <label class="drawer-dir-label" for="wiz-dir-input" data-i18n="wizDirLbl"></label>
+        <div class="drawer-dir-row">
+          <input id="wiz-dir-input" class="text-input" type="text" spellcheck="false" />
+          <button id="btn-wiz-browse" class="btn btn-outline btn-sm" type="button" data-i18n="browse"></button>
+        </div>
+        <div class="wiz-sibling-hint" id="wiz-sibling-hint"></div>
+      </div>
+
+      <div class="wiz-card wiz-options">
+        <label class="wiz-chk-row">
+          <input id="wiz-chk-desktop" class="chk" type="checkbox" checked />
+          <span data-i18n="wizOptDesktop"></span>
+        </label>
+        <label class="wiz-chk-row">
+          <input id="wiz-chk-startmenu" class="chk" type="checkbox" checked />
+          <span data-i18n="wizOptStartMenu"></span>
+        </label>
+        <label class="wiz-chk-row">
+          <input id="wiz-chk-autostart" class="chk" type="checkbox" />
+          <span data-i18n="wizOptAutoStart"></span>
+        </label>
+      </div>
+
+      <div id="wiz-err" class="error-banner" style="display:none;"></div>
+      <div id="wiz-prog-wrap" class="wiz-prog-wrap" style="display:none;">
+        <div class="inline-prog-meta">
+          <span id="wiz-prog-step"></span>
+          <span id="wiz-prog-pct"></span>
+        </div>
+        <div class="progress-track">
+          <div id="wiz-prog-fill" class="progress-fill" style="width:0%"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="wiz-foot">
+      <button id="btn-wiz-cancel" class="btn btn-outline" type="button" data-i18n="wizCancel"></button>
+      <button id="btn-wiz-install" class="btn btn-cobalt" type="button">
+        <span id="lbl-wiz-install"></span>
+      </button>
+    </div>
+  </div>
+
   <div class="app-shell">
     <header class="topbar">
       <div class="brand-group">
@@ -24,7 +89,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.11</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.12</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -62,14 +127,6 @@
         <div class="modal-head">
           <h2 id="settings-title" data-i18n="settings"></h2>
           <button id="btn-settings-close" class="btn btn-ghost" type="button" data-i18n="close"></button>
-        </div>
-        <div class="setting-row">
-          <div class="setting-text">
-            <div class="setting-name" data-i18n="setSelfInstall"></div>
-            <div class="setting-desc" id="settings-self-desc"></div>
-            <div class="setting-path" id="settings-self-path" style="display:none"></div>
-          </div>
-          <button id="btn-settings-install-self" class="btn btn-sm btn-cobalt" type="button"></button>
         </div>
         <div class="setting-row">
           <div class="setting-text">
@@ -299,7 +356,17 @@
       gitAutoApplyHint: 'Sẽ tự động áp dụng ngay sau khi cài Git xong',
       gitRowMissing: 'Chưa cấu hình user.name / email',
       gitRowWillApply: 'Sẽ cấu hình sau khi cài: {val}',
-      gitRowPreFill: 'Mở dòng để điền sẵn user.name & email trước khi cài'
+      gitRowPreFill: 'Mở dòng để điền sẵn user.name & email trước khi cài',
+      wizTitle: 'Cài đặt Laptop Setup',
+      wizSub: 'Chọn thư mục cài đặt cho ứng dụng trên máy tính này',
+      wizDirLbl: 'Thư mục cài đặt:',
+      wizSiblingHint: 'Các phần mềm tải trong app sẽ mặc định đặt cạnh tại: {dir}',
+      wizOptDesktop: 'Tạo lối tắt (icon) Laptop Setup ngoài Desktop',
+      wizOptStartMenu: 'Thêm Laptop Setup vào Start Menu',
+      wizOptAutoStart: 'Khởi động cùng Windows dưới khay hệ thống',
+      wizCancel: 'Hủy',
+      wizInstallBtn: 'Cài đặt',
+      wizInstallingBtn: 'Đang cài đặt...'
     },
     en: {
       subtitle: 'Click a row to set its install folder',
@@ -385,7 +452,17 @@
       gitAutoApplyHint: 'Will be applied automatically right after Git installs',
       gitRowMissing: 'user.name / email not set',
       gitRowWillApply: 'Will apply after install: {val}',
-      gitRowPreFill: 'Expand to pre-fill user.name & email before install'
+      gitRowPreFill: 'Expand to pre-fill user.name & email before install',
+      wizTitle: 'Install Laptop Setup',
+      wizSub: 'Choose where to install Laptop Setup on this PC',
+      wizDirLbl: 'Destination folder:',
+      wizSiblingHint: 'Apps installed later will default alongside at: {dir}',
+      wizOptDesktop: 'Create a Desktop shortcut',
+      wizOptStartMenu: 'Add Laptop Setup to Start Menu',
+      wizOptAutoStart: 'Start with Windows in system tray',
+      wizCancel: 'Cancel',
+      wizInstallBtn: 'Install',
+      wizInstallingBtn: 'Installing...'
     }
   };
 
@@ -443,6 +520,8 @@
   let lastTermSavedSeq = 0;
   let termSavedFlashUntil = 0;
   let lastLogSeq = -1;
+  let focusedWizDir = false;
+  let userEditedWizDir = false;
   const splashStart = performance.now();
   let splashDone = false;
 
@@ -810,12 +889,71 @@
     return map;
   }
 
+  function computeSiblingDir(rawPath) {
+    const clean = String(rawPath || '').trim().replace(/^"+|"+$/g, '').replace(/[\\/]+$/, '');
+    if (!clean) return 'C:\\Installers';
+    if (clean.toLowerCase().endsWith('\\laptop setup') || clean.toLowerCase().endsWith('/laptop setup')) {
+      const idx = Math.max(clean.lastIndexOf('\\'), clean.lastIndexOf('/'));
+      return idx > 2 ? clean.slice(0, idx) : clean.slice(0, idx + 1);
+    }
+    return clean;
+  }
+
+  function updateWizardSiblingHint() {
+    const inp = document.getElementById('wiz-dir-input');
+    const hint = document.getElementById('wiz-sibling-hint');
+    if (inp && hint) {
+      hint.textContent = T('wizSiblingHint', { dir: computeSiblingDir(inp.value) });
+    }
+  }
+
   function renderAll() {
     const s = latestState;
     if (s.app_version) {
       document.getElementById('app-ver-tag').textContent = 'v' + s.app_version;
       document.getElementById('settings-ver').textContent = 'v' + s.app_version;
+      const wv = document.getElementById('wiz-ver');
+      if (wv) wv.textContent = 'v' + s.app_version;
     }
+
+    if (s.setup_mode || document.documentElement.dataset.mode === 'wizard') {
+      const wizInp = document.getElementById('wiz-dir-input');
+      if (wizInp && !focusedWizDir && !userEditedWizDir && s.wizard_dir) {
+        wizInp.value = s.wizard_dir;
+      }
+      updateWizardSiblingHint();
+      const wizBusy = !!s.wizard_installing;
+      if (wizInp) wizInp.disabled = wizBusy;
+      document.getElementById('btn-wiz-browse').disabled = wizBusy;
+      document.getElementById('wiz-chk-desktop').disabled = wizBusy;
+      document.getElementById('wiz-chk-startmenu').disabled = wizBusy;
+      document.getElementById('wiz-chk-autostart').disabled = wizBusy;
+      document.getElementById('btn-wiz-cancel').disabled = wizBusy;
+      const wizInstBtn = document.getElementById('btn-wiz-install');
+      wizInstBtn.disabled = wizBusy;
+      document.getElementById('lbl-wiz-install').textContent = wizBusy ? T('wizInstallingBtn') : T('wizInstallBtn');
+
+      const wizErr = document.getElementById('wiz-err');
+      if (s.wizard_error) {
+        wizErr.style.display = 'block';
+        wizErr.textContent = s.wizard_error;
+      } else {
+        wizErr.style.display = 'none';
+      }
+
+      const wizProg = document.getElementById('wiz-prog-wrap');
+      if (wizBusy) {
+        wizProg.style.display = 'flex';
+        document.getElementById('wiz-prog-step').textContent = s.wizard_step || T('wizInstallingBtn');
+        const pct = Math.min(100, Math.max(0, Math.round(s.wizard_percent || 0)));
+        document.getElementById('wiz-prog-pct').textContent = pct + '%';
+        document.getElementById('wiz-prog-fill').style.width = pct + '%';
+      } else {
+        wizProg.style.display = 'none';
+      }
+      return;
+    }
+
     if (s.base_dir) {
       const baseEl = document.getElementById('settings-base-dir');
       baseEl.textContent = s.base_dir;
@@ -824,20 +962,6 @@
     if (minTrayEl) minTrayEl.checked = s.minimize_to_tray !== false;
     const autoStartEl = document.getElementById('chk-auto-start');
     if (autoStartEl) autoStartEl.checked = !!s.auto_start;
-
-    const selfInstalled = !!s.self_installed;
-    const settingsSelfDesc = document.getElementById('settings-self-desc');
-    if (settingsSelfDesc) settingsSelfDesc.textContent = selfInstalled ? T('setSelfInstallDoneDesc') : T('setSelfInstallDesc');
-    const settingsSelfPath = document.getElementById('settings-self-path');
-    if (settingsSelfPath) {
-      settingsSelfPath.style.display = selfInstalled && s.self_install_dir ? 'block' : 'none';
-      settingsSelfPath.textContent = s.self_install_dir || '';
-    }
-    const settingsSelfBtn = document.getElementById('btn-settings-install-self');
-    if (settingsSelfBtn) {
-      settingsSelfBtn.className = 'btn btn-sm ' + (selfInstalled ? 'btn-outline' : 'btn-cobalt');
-      settingsSelfBtn.textContent = selfInstalled ? T('reinstallSelfAction') : T('installSelfAction');
-    }
 
     const upBtn = document.getElementById('btn-self-update');
     if (s.update_available) {
@@ -1424,8 +1548,30 @@
 
   // ---------------------------------------------------------------- events
   document.getElementById('btn-self-update').addEventListener('click', () => send({ cmd: 'self_update' }));
-  document.getElementById('btn-settings-install-self').addEventListener('click', () => send({ cmd: 'install_self' }));
   document.getElementById('btn-install-winget').addEventListener('click', () => send({ cmd: 'install_winget' }));
+
+  const wizDirEl = document.getElementById('wiz-dir-input');
+  wizDirEl.addEventListener('focus', () => { focusedWizDir = true; });
+  wizDirEl.addEventListener('input', () => {
+    userEditedWizDir = true;
+    updateWizardSiblingHint();
+  });
+  wizDirEl.addEventListener('blur', () => { focusedWizDir = false; });
+  document.getElementById('btn-wiz-browse').addEventListener('click', () => {
+    send({ cmd: 'wizard_browse', current_dir: wizDirEl.value });
+  });
+  document.getElementById('btn-wiz-cancel').addEventListener('click', () => {
+    send({ cmd: 'wizard_cancel' });
+  });
+  document.getElementById('btn-wiz-install').addEventListener('click', () => {
+    send({
+      cmd: 'wizard_install',
+      install_dir: wizDirEl.value,
+      desktop_shortcut: document.getElementById('wiz-chk-desktop').checked,
+      start_menu_shortcut: document.getElementById('wiz-chk-startmenu').checked,
+      auto_start: document.getElementById('wiz-chk-autostart').checked,
+    });
+  });
 
   const settingsModal = document.getElementById('settings-modal');
   const setSettingsOpen = (open) => settingsModal.classList.toggle('open', open);
@@ -1525,6 +1671,16 @@
     btn.textContent = T('copied');
     setTimeout(() => { btn.textContent = T('copy'); }, 1400);
   });
+
+  window.__setWizardDir = (val) => {
+    const el = document.getElementById('wiz-dir-input');
+    if (el) {
+      el.value = val;
+      userEditedWizDir = false;
+      updateWizardSiblingHint();
+    }
+    renderAll();
+  };
 
   window.__setTerminalDir = (val) => {
     const el = document.getElementById('term-dir');

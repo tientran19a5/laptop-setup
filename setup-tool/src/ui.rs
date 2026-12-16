@@ -140,7 +140,16 @@ enum IpcCommand {
         app_id: String,
     },
     SelfUpdate,
-    InstallSelf,
+    WizardBrowse {
+        current_dir: String,
+    },
+    WizardInstall {
+        install_dir: String,
+        desktop_shortcut: bool,
+        start_menu_shortcut: bool,
+        auto_start: bool,
+    },
+    WizardCancel,
     InstallWinget,
     SetPrefs {
         lang: Option<String>,
@@ -213,8 +222,12 @@ struct DashboardPayload<'a> {
     pinned_apps: Vec<&'a str>,
     minimize_to_tray: bool,
     auto_start: bool,
-    self_installed: bool,
-    self_install_dir: &'a str,
+    setup_mode: bool,
+    wizard_dir: &'a str,
+    wizard_installing: bool,
+    wizard_step: Option<&'a str>,
+    wizard_percent: u8,
+    wizard_error: Option<&'a str>,
     apps: Vec<AppCardPayload<'a>>,
     logs: Vec<&'a str>,
     log_seq: u64,
@@ -257,8 +270,12 @@ struct AppController {
     pinned_apps: Vec<String>,
     minimize_to_tray: bool,
     auto_start: bool,
-    self_installed: bool,
-    self_install_dir: String,
+    setup_mode: bool,
+    wizard_dir: String,
+    wizard_installing: bool,
+    wizard_step: Option<String>,
+    wizard_percent: u8,
+    wizard_error: Option<String>,
     logs: VecDeque<String>,
     log_seq: u64,
     bus: EventBus,
@@ -327,10 +344,12 @@ impl AppController {
             pinned_apps: Vec::new(),
             minimize_to_tray: true,
             auto_start: false,
-            self_installed: crate::self_install::is_installed(),
-            self_install_dir: crate::self_install::install_dir()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default(),
+            setup_mode: false,
+            wizard_dir: crate::self_install::default_wizard_install_dir(),
+            wizard_installing: false,
+            wizard_step: None,
+            wizard_percent: 0,
+            wizard_error: None,
             logs,
             log_seq: 1,
             bus,
@@ -767,6 +786,23 @@ impl AppController {
                     self.should_exit = true;
                     dirty = true;
                 }
+                WorkerEvent::WizardProgress { step, percent } => {
+                    self.wizard_step = Some(step);
+                    self.wizard_percent = percent;
+                    dirty = true;
+                }
+                WorkerEvent::WizardFinished(res) => {
+                    match res {
+                        Ok(()) => {
+                            self.should_exit = true;
+                        }
+                        Err(err) => {
+                            self.wizard_installing = false;
+                            self.wizard_error = Some(err);
+                        }
+                    }
+                    dirty = true;
+                }
             }
         }
         if hints_dirty {
@@ -884,8 +920,12 @@ impl AppController {
             pinned_apps: self.pinned_apps.iter().map(|s| s.as_str()).collect(),
             minimize_to_tray: self.minimize_to_tray,
             auto_start: self.auto_start,
-            self_installed: self.self_installed,
-            self_install_dir: &self.self_install_dir,
+            setup_mode: self.setup_mode,
+            wizard_dir: &self.wizard_dir,
+            wizard_installing: self.wizard_installing,
+            wizard_step: self.wizard_step.as_deref(),
+            wizard_percent: self.wizard_percent,
+            wizard_error: self.wizard_error.as_deref(),
             apps: app_cards,
             logs: self.logs.iter().map(|s| s.as_str()).collect(),
             log_seq: self.log_seq,
@@ -931,12 +971,18 @@ fn theme_background(theme: &str) -> (u8, u8, u8, u8) {
     }
 }
 
+#[cfg(test)]
 fn build_html(lang: &str, theme: &str) -> String {
+    build_html_with_mode(lang, theme, "app")
+}
+
+fn build_html_with_mode(lang: &str, theme: &str, mode: &str) -> String {
     INDEX_HTML
         .replace("/*__THEME_CSS__*/", THEME_CSS)
         .replace("__LOGO_SYMBOL__", &logo_symbol())
         .replace("__LANG__", lang)
         .replace("__THEME__", theme)
+        .replace("__MODE__", mode)
 }
 
 fn launch_app_by_id(controller: &mut AppController, app_id: &str) {
@@ -1006,7 +1052,7 @@ fn build_tray_state(controller: &AppController) -> crate::tray::TrayMenuState {
     }
 }
 
-pub fn run_gui(start_in_tray: bool) {
+pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
     let mut prefs = crate::i18n::load_prefs();
     let lang = crate::i18n::resolve_lang(&prefs);
     crate::i18n::set_english(lang == "en");
@@ -1027,16 +1073,29 @@ pub fn run_gui(start_in_tray: bool) {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    // Created hidden so it can be centered and revealed only once the splash has painted (no flash/jump).
-    let window = match WindowBuilder::new()
-        .with_title(window_title())
+    let title = if setup_mode {
+        crate::tr!("Cài đặt Laptop Setup", "Laptop Setup Installer")
+    } else {
+        window_title()
+    };
+
+    // Created hidden so it can be centered and revealed only once the UI has painted (no flash/jump).
+    let mut builder = WindowBuilder::new()
+        .with_title(title)
         .with_window_icon(Icon::from_resource(1, None).ok())
-        .with_inner_size(LogicalSize::new(960.0, 680.0))
-        .with_min_inner_size(LogicalSize::new(780.0, 520.0))
         .with_theme(saved_theme.map(theme_enum))
-        .with_visible(false)
-        .build(&event_loop)
-    {
+        .with_visible(false);
+    if setup_mode {
+        builder = builder
+            .with_inner_size(LogicalSize::new(560.0, 470.0))
+            .with_min_inner_size(LogicalSize::new(520.0, 440.0))
+            .with_resizable(false);
+    } else {
+        builder = builder
+            .with_inner_size(LogicalSize::new(960.0, 680.0))
+            .with_min_inner_size(LogicalSize::new(780.0, 520.0));
+    }
+    let window = match builder.build(&event_loop) {
         Ok(w) => w,
         Err(_) => return,
     };
@@ -1048,15 +1107,16 @@ pub fn run_gui(start_in_tray: bool) {
             "dark"
         }
     });
-    let init_html = build_html(lang, theme);
-    let mut shown = start_in_tray;
+    let init_html = build_html_with_mode(lang, theme, if setup_mode { "wizard" } else { "app" });
+    let mut shown = start_in_tray && !setup_mode;
     let show_deadline = Instant::now() + Duration::from_millis(1500);
 
     let wake_proxy = proxy.clone();
     let bus = EventBus::with_waker(move || {
         let _ = wake_proxy.send_event(UserEvent::WorkerWake);
     });
-    let current_exe_dir = crate::self_install::capture_launch_dir_if_external();
+    let current_exe_dir = crate::self_install::sibling_base_dir_from_installed()
+        .or_else(crate::self_install::capture_launch_dir_if_external);
     let effective_base_dir = crate::i18n::resolve_base_dir(&prefs, current_exe_dir.as_deref());
     let mut controller = AppController::new(
         APPS,
@@ -1065,6 +1125,7 @@ pub fn run_gui(start_in_tray: bool) {
         theme,
         effective_base_dir.as_deref(),
     );
+    controller.setup_mode = setup_mode;
     controller.set_initial_git_draft(
         prefs.git_user_name.as_deref(),
         prefs.git_user_email.as_deref(),
@@ -1078,10 +1139,14 @@ pub fn run_gui(start_in_tray: bool) {
     controller.minimize_to_tray = crate::i18n::resolve_minimize_to_tray(&prefs);
     controller.auto_start = crate::tray::is_auto_start_enabled();
 
-    let tray_proxy = proxy.clone();
-    let tray_handle = crate::tray::TrayHandle::start(build_tray_state(&controller), move |action| {
-        let _ = tray_proxy.send_event(UserEvent::Tray(action));
-    });
+    let tray_handle = if setup_mode {
+        None
+    } else {
+        let tray_proxy = proxy.clone();
+        crate::tray::TrayHandle::start(build_tray_state(&controller), move |action| {
+            let _ = tray_proxy.send_event(UserEvent::Tray(action));
+        })
+    };
 
     // Store WebView2 cache inside %TEMP% so Downloads / release folder stays 100% clean.
     // Fallback to a per-process temp dir if the shared cache dir is locked by another integrity level (e.g. Admin vs User).
@@ -1131,24 +1196,34 @@ pub fn run_gui(start_in_tray: bool) {
 
         match event {
             Event::NewEvents(StartCause::Init) => {
-                start_background_update_watcher(controller.bus.clone());
-                start_background_app_watcher(Arc::clone(&controller.hints), controller.bus.clone());
-                controller.trigger_scan_all();
+                if !setup_mode {
+                    start_background_update_watcher(controller.bus.clone());
+                    start_background_app_watcher(
+                        Arc::clone(&controller.hints),
+                        controller.bus.clone(),
+                    );
+                    controller.trigger_scan_all();
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::Focused(true),
                 ..
             } => {
-                if !controller.self_update.updating && !controller.self_update.available {
-                    check_self_update_async(controller.bus.clone(), false);
+                if !setup_mode {
+                    if !controller.self_update.updating && !controller.self_update.available {
+                        check_self_update_async(controller.bus.clone(), false);
+                    }
+                    trigger_silent_scan_async(
+                        Arc::clone(&controller.hints),
+                        controller.bus.clone(),
+                    );
                 }
-                trigger_silent_scan_async(Arc::clone(&controller.hints), controller.bus.clone());
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if controller.minimize_to_tray && tray_handle.is_some() {
+                if !setup_mode && controller.minimize_to_tray && tray_handle.is_some() {
                     window.set_visible(false);
                 } else {
                     if let Some(ref th) = tray_handle {
@@ -1737,29 +1812,61 @@ pub fn run_gui(start_in_tray: bool) {
                             let _ =
                                 webview.evaluate_script(&format!("window.__applyState({});", json));
                         }
-                        IpcCommand::InstallSelf => {
-                            match crate::self_install::install_to_pc() {
-                                Ok(exe) => {
-                                    controller.self_installed = true;
-                                    controller.auto_start = crate::tray::is_auto_start_enabled();
-                                    controller.push_log(crate::tr!(
-                                        "✔ Đã cài đặt Laptop Setup lên máy (Desktop & Start Menu): {}",
-                                        "✔ Installed Laptop Setup to PC (Desktop & Start Menu): {}",
-                                        exe.display()
+                        IpcCommand::WizardBrowse { current_dir } => {
+                            let _ = current_dir;
+                            let prompt = crate::tr!(
+                                "Chọn thư mục cài đặt Laptop Setup",
+                                "Choose install folder for Laptop Setup"
+                            );
+                            if let Some(picked) =
+                                browse_for_folder(window.hwnd() as crate::win32::HWND, &prompt)
+                            {
+                                let normalized =
+                                    normalize_selected_install_dir(&picked, "Laptop Setup");
+                                controller.wizard_dir = normalized.clone();
+                                if let Ok(dir_j) = serde_json::to_string(&normalized) {
+                                    let _ = webview.evaluate_script(&format!(
+                                        "window.__setWizardDir({});",
+                                        dir_j
                                     ));
-                                    if controller.winget_version.is_none() {
-                                        crate::installer::ensure_winget_installed_async(
-                                            controller.bus.clone(),
-                                        );
-                                    }
                                 }
-                                Err(err) => {
-                                    controller.push_log(format!("✖ [Laptop Setup] {}", err));
-                                }
+                                let json = controller.to_json();
+                                let _ = webview
+                                    .evaluate_script(&format!("window.__applyState({});", json));
                             }
-                            let json = controller.to_json();
-                            let _ =
-                                webview.evaluate_script(&format!("window.__applyState({});", json));
+                        }
+                        IpcCommand::WizardInstall {
+                            install_dir,
+                            desktop_shortcut,
+                            start_menu_shortcut,
+                            auto_start,
+                        } => {
+                            if !controller.wizard_installing {
+                                controller.wizard_dir = install_dir.clone();
+                                controller.wizard_installing = true;
+                                controller.wizard_error = None;
+                                controller.wizard_percent = 5;
+                                crate::self_install::run_wizard_install_async(
+                                    crate::self_install::WizardInstallOptions {
+                                        install_dir,
+                                        desktop_shortcut,
+                                        start_menu_shortcut,
+                                        auto_start,
+                                    },
+                                    controller.bus.clone(),
+                                );
+                                let json = controller.to_json();
+                                let _ = webview
+                                    .evaluate_script(&format!("window.__applyState({});", json));
+                            }
+                        }
+                        IpcCommand::WizardCancel => {
+                            if !controller.wizard_installing {
+                                if let Some(ref dir) = temp_cleanup_dir {
+                                    let _ = std::fs::remove_dir_all(dir);
+                                }
+                                *control_flow = ControlFlow::Exit;
+                            }
                         }
                         IpcCommand::InstallWinget => {
                             if controller.winget_version.is_none() {

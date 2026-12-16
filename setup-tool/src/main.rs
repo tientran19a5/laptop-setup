@@ -85,7 +85,11 @@ fn main() {
     let portable = std::env::args().any(|a| a == "--portable");
     let start_in_tray = std::env::args().any(|a| a == "--tray");
     let is_restarted = std::env::args().any(|a| a == "--restarted");
-    if !portable && !start_in_tray && !is_restarted && self_install::auto_install_and_relaunch() {
+    let run_installed =
+        portable || start_in_tray || is_restarted || self_install::is_running_from_installed();
+
+    if !run_installed {
+        ui::run_gui(false, true);
         return;
     }
 
@@ -95,9 +99,5 @@ fn main() {
     };
 
     self_install::refresh_installed_version_if_applicable();
-    if self_install::is_running_from_installed() {
-        self_install::ensure_shortcuts_async();
-    }
-
-    ui::run_gui(start_in_tray);
+    ui::run_gui(start_in_tray, false);
 }
