@@ -139,12 +139,14 @@
 }
 
 :root[data-theme="light"] .seg,
-:root[data-theme="light"] .filter-tabs {
+:root[data-theme="light"] .filter-tabs,
+:root[data-theme="light"] .view-tabs {
   background: var(--bg-elevated);
 }
 
 :root[data-theme="light"] .seg-btn.active,
-:root[data-theme="light"] .filter-tab.active {
+:root[data-theme="light"] .filter-tab.active,
+:root[data-theme="light"] .view-tab.active {
   background: var(--bg-surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
@@ -346,6 +348,47 @@ html, body {
   padding: 0 5px;
   line-height: 16px;
   pointer-events: none;
+}
+
+/* Top-level View Switcher (App Setup vs Quick Launch) */
+.view-tabs {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+.view-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.view-tab:hover {
+  color: var(--ink);
+}
+
+.view-tab.active {
+  background: var(--bg-elevated);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 /* Segmented Filter Tabs */
@@ -569,7 +612,7 @@ html, body {
 
 .table-head {
   display: grid;
-  grid-template-columns: 36px 240px 1fr 120px 156px;
+  grid-template-columns: 36px 240px 1fr 120px 128px;
   align-items: center;
   gap: 10px;
   height: 38px;
@@ -630,7 +673,7 @@ html, body {
 
 .row-summary {
   display: grid;
-  grid-template-columns: 36px 240px 1fr 120px 156px;
+  grid-template-columns: 36px 240px 1fr 120px 128px;
   align-items: center;
   gap: 10px;
   min-height: 52px;
@@ -1456,131 +1499,241 @@ html, body {
   flex: 1;
 }
 
-/* Quick-Launch Pinned Bar */
-.pinned-bar {
-  display: none;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 7px 12px;
+/* Dedicated Quick-Launch / Pinned Panel */
+.pinned-panel {
+  flex: 1;
+  min-height: 0;
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.pinned-bar.has-items {
+  border-radius: 10px;
   display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.pinned-label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ink-muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-right: 2px;
-  white-space: nowrap;
-}
-
-.pinned-list {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.pinned-scroll {
   flex: 1;
-  min-width: 0;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
-.pinned-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px 0 9px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
+.pinned-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.pin-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 118px;
+  padding: 14px 15px;
+  border-radius: 10px;
   background: var(--bg-elevated);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 500;
+  border: 1px solid var(--border);
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
-.pinned-chip:hover:not(.disabled) {
+.pin-card:hover {
   background: var(--bg-hover);
   border-color: var(--border-strong);
 }
 
-.pinned-chip.disabled {
-  opacity: 0.55;
-  cursor: default;
+.pin-card:active {
+  transform: scale(0.99);
 }
 
-.pinned-chip .app-logo-img {
-  width: 15px;
-  height: 15px;
+.pin-card:focus-visible {
+  outline: 2px solid rgba(51, 208, 151, 0.6);
+  outline-offset: 1px;
 }
 
-.pinned-unpin {
-  display: inline-flex;
+.pin-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pin-card-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  display: flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  border: none;
-  background: transparent;
-  color: var(--ink-muted);
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0;
-  margin-left: 2px;
+  flex-shrink: 0;
 }
 
-.pinned-unpin:hover {
-  background: var(--border);
-  color: var(--ink);
+.pin-card-logo .app-logo-img {
+  width: 24px;
+  height: 24px;
 }
 
-/* Row quick actions (Pin + Open/Install) */
-.quick-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.btn-pin {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 27px;
-  height: 27px;
-  padding: 0;
+.pin-card-remove {
+  width: 26px;
+  height: 26px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.btn-pin:hover {
-  background: var(--bg-elevated);
+.pin-card-remove:hover {
+  background: var(--bg-surface);
   border-color: var(--border);
   color: var(--ink);
 }
 
-.btn-pin.pinned {
-  color: var(--cobalt);
-  background: var(--bg-elevated);
-  border-color: var(--border);
+.pin-card-body {
+  min-width: 0;
 }
 
-:root:not([data-theme="light"]) .btn-pin.pinned {
-  color: var(--cobalt-bright);
+.pin-card-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pin-card-cat {
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pin-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pin-card-open {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pin-card-missing {
+  font-size: 11.5px;
+  color: var(--warn-fg);
+}
+
+.pinned-empty {
+  padding: 20px 16px 4px;
+  text-align: center;
+}
+
+.pinned-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pinned-empty-sub {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  margin-top: 4px;
+}
+
+.pin-picker {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pin-picker.no-divider {
+  border-top: none;
+  padding-top: 0;
+}
+
+.pin-picker-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.pin-picker-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pin-pick-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.pin-pick-item .app-logo-img {
+  width: 16px;
+  height: 16px;
+}
+
+.pin-pick-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.pin-pick-item.is-pinned {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.pin-pick-mark {
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin-left: 2px;
+}
+
+.pin-pick-item.is-pinned .pin-pick-mark {
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.btn-pin-drawer.is-pinned {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
 }

@@ -24,7 +24,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.4.6</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.4.8</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -97,7 +97,24 @@
 
     <div class="toolbar">
       <div class="toolbar-left">
-        <div class="search-wrap">
+        <div class="view-tabs" role="tablist">
+          <button class="view-tab active" data-view="setup" id="view-tab-setup" type="button">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line>
+              <line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line>
+            </svg>
+            <span id="view-lbl-setup"></span>
+          </button>
+          <button class="view-tab" data-view="pinned" id="view-tab-pinned" type="button">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"></path>
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+            </svg>
+            <span id="view-lbl-pinned"></span>
+          </button>
+        </div>
+
+        <div class="search-wrap" id="setup-search-wrap">
           <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="8"></circle>
             <path d="m21 21-4.3-4.3"></path>
@@ -106,7 +123,7 @@
           <span class="search-kbd">/</span>
         </div>
 
-        <div class="filter-tabs" role="tablist">
+        <div class="filter-tabs" id="setup-filter-tabs" role="tablist">
           <button class="filter-tab active" data-filter="all" id="tab-all" type="button"></button>
           <button class="filter-tab" data-filter="missing" id="tab-missing" type="button"></button>
           <button class="filter-tab" data-filter="installed" id="tab-installed" type="button"></button>
@@ -114,24 +131,16 @@
       </div>
 
       <div class="toolbar-right">
+        <button id="btn-manage-pins" class="btn btn-outline" type="button" style="display:none;">
+          <span id="lbl-manage-pins"></span>
+        </button>
         <button id="btn-batch-install" class="btn btn-primary" type="button" disabled>
           <span></span>
         </button>
       </div>
     </div>
 
-    <div class="pinned-bar" id="pinned-bar">
-      <span class="pinned-label">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 17v5"></path>
-          <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
-        </svg>
-        <span data-i18n="pinnedLabel"></span>
-      </span>
-      <div class="pinned-list" id="pinned-list"></div>
-    </div>
-
-    <section class="table-panel">
+    <section class="table-panel" id="setup-panel">
       <div class="table-head">
         <div class="chk-wrap">
           <input id="chk-all" class="chk" type="checkbox" data-i18n-title="chkAllTitle" />
@@ -142,6 +151,20 @@
         <div class="col-actions" data-i18n="thActions"></div>
       </div>
       <div class="rows-scroll" id="rows-scroll"></div>
+    </section>
+
+    <section class="pinned-panel" id="pinned-panel" style="display:none;">
+      <div class="pinned-scroll">
+        <div class="pinned-empty" id="pinned-empty" style="display:none;">
+          <div class="pinned-empty-title" id="pinned-empty-title"></div>
+          <div class="pinned-empty-sub" id="pinned-empty-sub"></div>
+        </div>
+        <div class="pinned-grid" id="pinned-grid"></div>
+        <div class="pin-picker" id="pin-picker" style="display:none;">
+          <div class="pin-picker-title" id="pin-picker-title"></div>
+          <div class="pin-picker-grid" id="pin-picker-grid"></div>
+        </div>
+      </div>
     </section>
 
     <footer class="log-dock" id="log-dock">
@@ -192,6 +215,14 @@
       browse: 'Chọn...', dirDefault: 'Mặc định', reinstall: 'Cài lại / Cập nhật',
       openApp: 'Mở', openFolder: 'Mở thư mục', install: 'Cài đặt', installingBtn: 'Đang cài...', waitingBtn: 'Đang chờ',
       pinnedLabel: 'Đã ghim', pinApp: 'Ghim ứng dụng', unpinApp: 'Bỏ ghim',
+      viewSetup: 'Cài đặt ứng dụng', viewPinned: 'Mở nhanh ({n})',
+      managePins: 'Chọn ứng dụng ghim', doneManagePins: 'Xong',
+      pinPickerTitle: 'Bấm để ghim hoặc bỏ ghim ứng dụng vào màn hình Mở nhanh:',
+      pinEmptyTitle: 'Chưa có ứng dụng nào được ghim',
+      pinEmptySub: 'Chọn các ứng dụng hay dùng bên dưới để mở nhanh chỉ với 1 cú nhấp chuột.',
+      pinCardOpenHint: 'Nhấn để mở',
+      pinCardNotInstalled: 'Chưa cài đặt — bấm để chuyển tới cài đặt',
+      pinnedState: 'Đã ghim',
       empty: 'Không có ứng dụng nào khớp với bộ lọc hiện tại.',
       errFallback: 'Đã xảy ra lỗi khi cài đặt.',
       m_registry: 'Windows Registry', m_msix: 'Gói ứng dụng MSIX', m_directory: 'Thư mục cài đặt', m_path: 'Biến môi trường PATH',
@@ -259,6 +290,14 @@
       browse: 'Browse...', dirDefault: 'Default', reinstall: 'Reinstall / Update',
       openApp: 'Open', openFolder: 'Open folder', install: 'Install', installingBtn: 'Installing...', waitingBtn: 'Waiting',
       pinnedLabel: 'Pinned', pinApp: 'Pin app', unpinApp: 'Unpin',
+      viewSetup: 'App setup', viewPinned: 'Quick launch ({n})',
+      managePins: 'Manage pinned apps', doneManagePins: 'Done',
+      pinPickerTitle: 'Click to pin or unpin apps on your Quick launch screen:',
+      pinEmptyTitle: 'No pinned apps yet',
+      pinEmptySub: 'Pick your frequently used apps below to launch them with a single click.',
+      pinCardOpenHint: 'Click to launch',
+      pinCardNotInstalled: 'Not installed — click to go to setup',
+      pinnedState: 'Pinned',
       empty: 'No apps match the current filter.',
       errFallback: 'An error occurred during installation.',
       m_registry: 'Windows Registry', m_msix: 'MSIX package', m_directory: 'Install folder', m_path: 'PATH variable',
@@ -332,6 +371,8 @@
 
   // ---------------------------------------------------------------- state
   let latestState = { apps: [], logs: [], winget_checked: false, winget_version: null };
+  let activeView = 'setup';
+  let pinPickerOpen = false;
   let activeFilter = 'all';
   let searchQuery = '';
   const selectedIds = new Set();
@@ -449,6 +490,7 @@
           <span id="msix-note-${id}" class="msix-note" style="display:none;"></span>
           <button id="browse-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-browse"></button>
           <button id="default-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-default"></button>
+          <button id="pinbtn-${id}" class="btn btn-outline btn-sm btn-pin-drawer" type="button" data-role="btn-pin"></button>
           <button id="openfolder-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-openfolder" style="display:none;"></button>
           <button id="reinstall-${id}" class="btn btn-outline btn-sm" type="button" data-role="btn-reinstall" style="display:none;"></button>
         </div>
@@ -540,6 +582,9 @@
       userEditedInputs.delete(id);
       send({ cmd: 'reset_dir', app_id: id });
       renderAll();
+    });
+    document.getElementById('pinbtn-' + id).addEventListener('click', () => {
+      send({ cmd: 'toggle_pin', app_id: id });
     });
     document.getElementById('openfolder-' + id).addEventListener('click', () => {
       send({ cmd: 'open_dir', app_id: id });
@@ -804,56 +849,120 @@
     document.getElementById('btn-refresh').disabled = anyScanning;
 
     let visibleCount = 0;
-    const pinnedBar = document.getElementById('pinned-bar');
-    const pinnedList = document.getElementById('pinned-list');
     const pinnedOrder = Array.isArray(s.pinned_apps) ? s.pinned_apps : [];
-    const pinnedSig = pinnedOrder.map((pid) => {
-      const pa = apps.find((x) => x.app_id === pid);
-      return pid + ':' + (pa ? pa.status_kind : 'none');
-    }).join('|') + ':' + curLang;
-    if (pinnedList.dataset.sig !== pinnedSig) {
-      pinnedList.dataset.sig = pinnedSig;
-      pinnedList.innerHTML = '';
-      const validPinned = pinnedOrder
-        .map((pid) => apps.find((x) => x.app_id === pid))
-        .filter(Boolean);
-      pinnedBar.classList.toggle('has-items', validPinned.length > 0);
+    const validPinned = pinnedOrder
+      .map((pid) => apps.find((x) => x.app_id === pid))
+      .filter(Boolean);
+
+    const isPinnedView = activeView === 'pinned';
+    document.getElementById('view-lbl-setup').textContent = T('viewSetup');
+    document.getElementById('view-lbl-pinned').textContent = T('viewPinned', { n: validPinned.length });
+    document.getElementById('view-tab-setup').classList.toggle('active', !isPinnedView);
+    document.getElementById('view-tab-pinned').classList.toggle('active', isPinnedView);
+
+    document.getElementById('setup-search-wrap').style.display = isPinnedView ? 'none' : '';
+    document.getElementById('setup-filter-tabs').style.display = isPinnedView ? 'none' : '';
+    document.getElementById('btn-batch-install').style.display = isPinnedView ? 'none' : '';
+    document.getElementById('setup-panel').style.display = isPinnedView ? 'none' : '';
+    document.getElementById('pinned-panel').style.display = isPinnedView ? 'flex' : 'none';
+
+    const managePinsBtn = document.getElementById('btn-manage-pins');
+    managePinsBtn.style.display = (isPinnedView && validPinned.length > 0) ? 'inline-flex' : 'none';
+    document.getElementById('lbl-manage-pins').textContent = pinPickerOpen ? T('doneManagePins') : T('managePins');
+
+    const pinnedEmpty = document.getElementById('pinned-empty');
+    pinnedEmpty.style.display = validPinned.length === 0 ? 'block' : 'none';
+    document.getElementById('pinned-empty-title').textContent = T('pinEmptyTitle');
+    document.getElementById('pinned-empty-sub').textContent = T('pinEmptySub');
+
+    const pinnedGrid = document.getElementById('pinned-grid');
+    pinnedGrid.style.display = validPinned.length > 0 ? 'grid' : 'none';
+    const pinnedGridSig = validPinned
+      .map((pa) => `${pa.app_id}:${pa.status_kind}:${pa.version || ''}`)
+      .join('|') + ':' + curLang;
+    if (pinnedGrid.dataset.sig !== pinnedGridSig) {
+      pinnedGrid.dataset.sig = pinnedGridSig;
+      pinnedGrid.innerHTML = '';
       for (const pa of validPinned) {
-        const chip = document.createElement('div');
         const isReady = pa.status_kind === 'installed';
-        chip.className = 'pinned-chip' + (isReady ? '' : ' disabled');
-        chip.innerHTML = `${iconHtmlFor(pa)}<span>${escapeHtml(pa.name)}</span>`;
-        if (isReady) {
-          chip.addEventListener('click', () => send({ cmd: 'launch_app', app_id: pa.app_id }));
-        }
-        const unpinBtn = document.createElement('button');
-        unpinBtn.type = 'button';
-        unpinBtn.className = 'pinned-unpin';
-        unpinBtn.setAttribute('aria-label', T('unpinApp'));
-        unpinBtn.textContent = '×';
-        unpinBtn.addEventListener('click', (e) => {
+        const card = document.createElement('div');
+        card.className = 'pin-card' + (isReady ? '' : ' is-missing');
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+
+        const footHtml = isReady
+          ? `<span class="ver-tag">${escapeHtml(versionLabel(pa.version || ''))}</span>
+             <span class="pin-card-open">${escapeHtml(T('openApp'))} <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"></path><path d="M7 7h10v10"></path></svg></span>`
+          : `<span class="pin-card-missing">${escapeHtml(T('pinCardNotInstalled'))}</span>`;
+
+        card.innerHTML = `
+          <div class="pin-card-top">
+            <div class="pin-card-logo" aria-hidden="true">${iconHtmlFor(pa)}</div>
+            <button type="button" class="pin-card-remove" aria-label="${escapeHtml(T('unpinApp'))}">×</button>
+          </div>
+          <div class="pin-card-body">
+            <div class="pin-card-name">${escapeHtml(pa.name)}</div>
+            <div class="pin-card-cat">${escapeHtml(localized(pa, 'category'))}</div>
+          </div>
+          <div class="pin-card-foot">${footHtml}</div>
+        `;
+
+        const activateCard = () => {
+          if (isReady) {
+            send({ cmd: 'launch_app', app_id: pa.app_id });
+          } else {
+            activeView = 'setup';
+            expandedIds.add(pa.app_id);
+            renderAll();
+            const rowTarget = document.getElementById('row-' + pa.app_id);
+            if (rowTarget) rowTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        };
+
+        card.addEventListener('click', activateCard);
+        card.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            activateCard();
+          }
+        });
+
+        card.querySelector('.pin-card-remove').addEventListener('click', (e) => {
           e.stopPropagation();
           send({ cmd: 'toggle_pin', app_id: pa.app_id });
         });
-        chip.appendChild(unpinBtn);
-        pinnedList.appendChild(chip);
+
+        pinnedGrid.appendChild(card);
       }
     }
 
-    const orderedApps = [...apps].sort((a, b) => {
-      const ai = pinnedOrder.indexOf(a.app_id);
-      const bi = pinnedOrder.indexOf(b.app_id);
-      if (ai !== -1 && bi !== -1) return ai - bi;
-      if (ai !== -1) return -1;
-      if (bi !== -1) return 1;
-      return 0;
-    });
+    const showPicker = validPinned.length === 0 || pinPickerOpen;
+    const pinPicker = document.getElementById('pin-picker');
+    pinPicker.style.display = showPicker ? 'flex' : 'none';
+    pinPicker.classList.toggle('no-divider', validPinned.length === 0);
+    document.getElementById('pin-picker-title').textContent = T('pinPickerTitle');
+
+    const pickerGrid = document.getElementById('pin-picker-grid');
+    const pickerSig = apps.map((a) => `${a.app_id}:${a.pinned ? '1' : '0'}:${a.status_kind}`).join('|') + ':' + curLang;
+    if (pickerGrid.dataset.sig !== pickerSig) {
+      pickerGrid.dataset.sig = pickerSig;
+      pickerGrid.innerHTML = '';
+      for (const a of apps) {
+        const itemBtn = document.createElement('button');
+        itemBtn.type = 'button';
+        itemBtn.className = 'pin-pick-item' + (a.pinned ? ' is-pinned' : '');
+        itemBtn.innerHTML = `${iconHtmlFor(a)}<span>${escapeHtml(a.name)}</span><span class="pin-pick-mark">${a.pinned ? '✓' : '+'}</span>`;
+        itemBtn.addEventListener('click', () => send({ cmd: 'toggle_pin', app_id: a.app_id }));
+        pickerGrid.appendChild(itemBtn);
+      }
+    }
+
     const rowsScroll = document.getElementById('rows-scroll');
-    const orderSig = orderedApps.map((a) => a.app_id).join(',');
+    const orderSig = apps.map((a) => a.app_id).join(',');
     const orderChanged = rowsScroll.dataset.orderSig !== orderSig;
     if (orderChanged) rowsScroll.dataset.orderSig = orderSig;
 
-    for (const a of orderedApps) {
+    for (const a of apps) {
       const id = a.app_id;
       const rowEl = ensureRowDom(a);
       if (orderChanged) rowsScroll.appendChild(rowEl);
@@ -889,6 +998,13 @@
       document.getElementById('default-' + id).disabled = isLocked;
       document.getElementById('openfolder-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
       document.getElementById('reinstall-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
+      const pinBtnEl = document.getElementById('pinbtn-' + id);
+      const pinDrawerSig = (a.pinned ? '1' : '0') + ':' + curLang;
+      if (pinBtnEl.dataset.sig !== pinDrawerSig) {
+        pinBtnEl.dataset.sig = pinDrawerSig;
+        pinBtnEl.className = 'btn btn-outline btn-sm btn-pin-drawer' + (a.pinned ? ' is-pinned' : '');
+        pinBtnEl.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="${a.pinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg><span>${escapeHtml(a.pinned ? T('unpinApp') : T('pinApp'))}</span>`;
+      }
 
       let gitSigPart = '';
       if (id === 'git') {
@@ -1184,22 +1300,10 @@
       }
 
       const quickWrap = document.getElementById('quick-' + id);
-      const sig = a.status_kind + ':' + (a.pinned ? '1' : '0') + ':' + curLang;
+      const sig = a.status_kind + ':' + curLang;
       if (quickWrap.dataset.sig !== sig) {
         quickWrap.dataset.sig = sig;
         quickWrap.innerHTML = '';
-        const grp = document.createElement('div');
-        grp.className = 'quick-group';
-
-        if (a.status_kind === 'installed' || a.pinned) {
-          const pinBtn = document.createElement('button');
-          pinBtn.type = 'button';
-          pinBtn.className = 'btn-pin' + (a.pinned ? ' pinned' : '');
-          pinBtn.setAttribute('aria-label', a.pinned ? T('unpinApp') : T('pinApp'));
-          pinBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="${a.pinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>`;
-          pinBtn.onclick = () => send({ cmd: 'toggle_pin', app_id: id });
-          grp.appendChild(pinBtn);
-        }
 
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1219,8 +1323,7 @@
             send(payload);
           };
         }
-        grp.appendChild(btn);
-        quickWrap.appendChild(grp);
+        quickWrap.appendChild(btn);
       }
     }
 
@@ -1302,6 +1405,18 @@
     renderAll();
   });
 
+  document.querySelectorAll('.view-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      activeView = tab.dataset.view;
+      renderAll();
+    });
+  });
+
+  document.getElementById('btn-manage-pins').addEventListener('click', () => {
+    pinPickerOpen = !pinPickerOpen;
+    renderAll();
+  });
+
   document.querySelectorAll('.filter-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.filter-tab').forEach((t) => t.classList.remove('active'));
@@ -1323,6 +1438,7 @@
   });
 
   window.addEventListener('keydown', (e) => {
+    if (activeView !== 'setup') return;
     if ((e.key === '/' && document.activeElement.tagName !== 'INPUT') || (e.ctrlKey && e.key.toLowerCase() === 'f')) {
       e.preventDefault();
       searchEl.focus();
