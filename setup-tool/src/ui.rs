@@ -113,13 +113,17 @@ struct DashboardPayload<'a> {
     update_error: Option<&'a str>,
     winget_checked: bool,
     winget_version: Option<&'a str>,
+    base_dir: &'a str,
     apps: Vec<AppCardPayload<'a>>,
     logs: Vec<&'a str>,
     log_seq: u64,
 }
 
+const DEFAULT_BASE_DIR: &str = r"C:\Resources\Applications";
+
 struct AppItemState {
     spec: &'static AppSpec,
+    default_dir: String,
     custom_dir: String,
     status: DetectionStatus,
 }
@@ -127,6 +131,7 @@ struct AppItemState {
 struct AppController {
     lang: String,
     theme: String,
+    base_dir: String,
     items: Vec<AppItemState>,
     install_queue: VecDeque<(String, String)>,
     active_install: Option<String>,
@@ -140,7 +145,19 @@ struct AppController {
 }
 
 impl AppController {
-    fn new(specs: &'static [AppSpec], bus: EventBus, lang: &str, theme: &str) -> Self {
+    fn new(
+        specs: &'static [AppSpec],
+        bus: EventBus,
+        lang: &str,
+        theme: &str,
+        saved_base_dir: Option<&str>,
+    ) -> Self {
+        let base_dir = saved_base_dir
+            .map(|s| s.trim().trim_matches('"').trim_end_matches(['\\', '/']))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_BASE_DIR)
+            .to_string();
+
         let mut logs = VecDeque::new();
         logs.push_back(crate::tr!(
             "▶ Khởi động Laptop Setup (danh mục {} phần mềm)...",
@@ -149,16 +166,21 @@ impl AppController {
         ));
         let items = specs
             .iter()
-            .map(|spec| AppItemState {
-                spec,
-                custom_dir: spec.default_custom_dir.to_string(),
-                status: DetectionStatus::Checking,
+            .map(|spec| {
+                let dir = format!(r"{}\{}", base_dir, spec.folder_leaf_name);
+                AppItemState {
+                    spec,
+                    default_dir: dir.clone(),
+                    custom_dir: dir,
+                    status: DetectionStatus::Checking,
+                }
             })
             .collect();
 
         Self {
             lang: lang.to_string(),
             theme: theme.to_string(),
+            base_dir,
             items,
             install_queue: VecDeque::new(),
             active_install: None,
@@ -254,7 +276,7 @@ impl AppController {
                 WorkerEvent::StatusUpdated { app_id, status } => {
                     if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) {
                         if let DetectionStatus::Installed { ref install_dir, .. } = status {
-                            if item.custom_dir == item.spec.default_custom_dir {
+                            if item.custom_dir == item.default_dir {
                                 let cleaned = install_dir.trim_end_matches(['\\', '/']);
                                 if !cleaned.is_empty() {
                                     item.custom_dir = cleaned.to_string();
@@ -362,6 +384,7 @@ impl AppController {
             update_error: self.self_update.error.as_deref(),
             winget_checked: self.winget_checked,
             winget_version: self.winget_version.as_deref(),
+            base_dir: &self.base_dir,
             apps: app_cards,
             logs: self.logs.iter().map(|s| s.as_str()).collect(),
             log_seq: self.log_seq,
@@ -465,7 +488,7 @@ pub fn run_gui() {
     let bus = EventBus::with_waker(move || {
         let _ = wake_proxy.send_event(UserEvent::WorkerWake);
     });
-    let mut controller = AppController::new(APPS, bus, lang, theme);
+    let mut controller = AppController::new(APPS, bus, lang, theme, prefs.base_dir.as_deref());
 
     // Store WebView2 cache inside %TEMP% so Downloads / release folder stays 100% clean.
     // Fallback to a per-process temp dir if the shared cache dir is locked by another integrity level (e.g. Admin vs User).
@@ -624,13 +647,18 @@ pub fn run_gui() {
                             ) {
                                 let base = picked.trim().trim_end_matches(['\\', '/']).to_string();
                                 if !base.is_empty() {
+                                    controller.base_dir = base.clone();
+                                    prefs.base_dir = Some(base.clone());
+                                    crate::i18n::save_prefs(&prefs);
+
                                     let mut updates: HashMap<String, String> = HashMap::new();
                                     for item in &mut controller.items {
+                                        let full = format!(
+                                            r"{}\{}",
+                                            base, item.spec.folder_leaf_name
+                                        );
+                                        item.default_dir = full.clone();
                                         if !item.status.is_busy() {
-                                            let full = format!(
-                                                r"{}\{}",
-                                                base, item.spec.folder_leaf_name
-                                            );
                                             item.custom_dir = full.clone();
                                             updates.insert(item.spec.id.to_string(), full);
                                         }
@@ -732,7 +760,7 @@ mod tests {
     #[test]
     fn test_multi_app_dashboard_and_batch_queue() {
         let bus = EventBus::new();
-        let mut ctrl = AppController::new(APPS, bus, "en", "dark");
+        let mut ctrl = AppController::new(APPS, bus, "en", "dark", None);
         let json = ctrl.to_json();
         assert!(json.contains("\"app_id\":\"vscode\""));
         assert!(json.contains("\"app_id\":\"anki\""));
@@ -754,7 +782,7 @@ mod tests {
     #[test]
     fn test_log_seq_increments_past_ring_buffer_cap() {
         let bus = EventBus::new();
-        let mut ctrl = AppController::new(APPS, bus, "en", "dark");
+        let mut ctrl = AppController::new(APPS, bus, "en", "dark", None);
         let start_seq = ctrl.log_seq;
         for i in 0..170 {
             ctrl.push_log(format!("line {}", i));
@@ -763,5 +791,16 @@ mod tests {
         assert_eq!(ctrl.log_seq, start_seq + 170);
         let json = ctrl.to_json();
         assert!(json.contains(&format!("\"log_seq\":{}", ctrl.log_seq)));
+    }
+
+    #[test]
+    fn test_base_dir_initializes_item_dirs_and_serializes() {
+        let bus = EventBus::new();
+        let ctrl = AppController::new(APPS, bus, "en", "dark", Some(r#" "D:\Apps\" "#));
+        assert_eq!(ctrl.base_dir, r"D:\Apps");
+        assert_eq!(ctrl.items[0].custom_dir, r"D:\Apps\Microsoft VS Code");
+        assert_eq!(ctrl.items[1].custom_dir, r"D:\Apps\Anki");
+        let json = ctrl.to_json();
+        assert!(json.contains("\"base_dir\":\"D:\\\\Apps\""));
     }
 }

@@ -24,7 +24,7 @@
         </div>
         <div class="brand-title-row">
           <h1 class="brand-title">Laptop Setup</h1>
-          <span class="app-ver-tag" id="app-ver-tag">v0.3.8</span>
+          <span class="app-ver-tag" id="app-ver-tag">v0.3.9</span>
           <span class="brand-subtitle" data-i18n="subtitle"></span>
         </div>
       </div>
@@ -65,6 +65,19 @@
         </div>
         <div class="setting-row">
           <div class="setting-text">
+            <div class="setting-name" data-i18n="setBaseDir"></div>
+            <div class="setting-desc" data-i18n="rootDirTitle"></div>
+            <div class="setting-path" id="settings-base-dir"></div>
+          </div>
+          <button id="btn-root-dir" class="btn btn-outline btn-sm" type="button">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path>
+            </svg>
+            <span data-i18n="rootDir"></span>
+          </button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
             <div class="setting-name" data-i18n="setWinget"></div>
             <div class="setting-desc" data-i18n="setWingetDesc"></div>
           </div>
@@ -101,12 +114,6 @@
       </div>
 
       <div class="toolbar-right">
-        <button id="btn-root-dir" class="btn btn-outline" type="button" data-i18n-title="rootDirTitle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path>
-          </svg>
-          <span data-i18n="rootDir"></span>
-        </button>
         <button id="btn-batch-install" class="btn btn-primary" type="button" disabled>
           <span></span>
         </button>
@@ -148,9 +155,10 @@
       themeLight: 'Sáng', themeDark: 'Tối',
       rescan: 'Quét lại', settings: 'Cài đặt', close: 'Đóng',
       setWinget: 'Winget', setWingetDesc: 'Trình cài gói của Windows, được ưu tiên dùng khi cài phần mềm', setVersion: 'Phiên bản ứng dụng',
+      setBaseDir: 'Thư mục cài đặt gốc',
       searchPh: 'Tìm ứng dụng, ID hoặc nhóm...',
       tabAll: 'Tất cả ({n})', tabMissing: 'Chưa cài ({n})', tabInstalled: 'Đã cài ({n})',
-      rootDir: 'Đổi thư mục gốc...',
+      rootDir: 'Đổi thư mục...',
       rootDirTitle: 'Đặt chung thư mục cha cho toàn bộ ứng dụng (ví dụ C:\\Installers)',
       batch: 'Cài đã chọn ({n})',
       thApp: 'Ứng dụng', thInfo: 'Phiên bản & Đường dẫn', thStatus: 'Trạng thái', thActions: 'Thao tác',
@@ -181,9 +189,10 @@
       themeLight: 'Light', themeDark: 'Dark',
       rescan: 'Rescan', settings: 'Settings', close: 'Close',
       setWinget: 'Winget', setWingetDesc: 'Windows package manager, preferred when installing apps', setVersion: 'App version',
+      setBaseDir: 'Base install folder',
       searchPh: 'Search apps, IDs or categories...',
       tabAll: 'All ({n})', tabMissing: 'Missing ({n})', tabInstalled: 'Installed ({n})',
-      rootDir: 'Set base folder...',
+      rootDir: 'Change...',
       rootDirTitle: 'Set one parent folder for every app (for example C:\\Installers)',
       batch: 'Install selected ({n})',
       thApp: 'App', thInfo: 'Version & Location', thStatus: 'Status', thActions: 'Actions',
@@ -452,6 +461,11 @@
     if (s.app_version) {
       document.getElementById('app-ver-tag').textContent = 'v' + s.app_version;
       document.getElementById('settings-ver').textContent = 'v' + s.app_version;
+    }
+    if (s.base_dir) {
+      const baseEl = document.getElementById('settings-base-dir');
+      baseEl.textContent = s.base_dir;
+      baseEl.title = s.base_dir;
     }
 
     const upBtn = document.getElementById('btn-self-update');

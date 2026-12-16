@@ -28,6 +28,8 @@ macro_rules! tr {
 pub struct Prefs {
     pub lang: Option<String>,
     pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_dir: Option<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
