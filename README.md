@@ -8,9 +8,9 @@ Standalone Windows utility (`~829 KB` single `.exe`) for inspecting installed so
 
 ## Download
 
-**[Download `laptop-setup.exe`](../../raw/main/release/laptop-setup.exe)**
+**[Download `LaptopSetup-v0.4.14-win-x64.exe` (Windows 10 / 11 • 64-bit)](../../raw/main/release/LaptopSetup-v0.4.14-win-x64.exe)** · **[All GitHub Releases](../../releases)**
 
-Download and run directly on Windows 10/11. No external runtime or installer required (if Edge WebView2 is missing on a stripped Windows 10 image, the binary offers an automatic bootstrapper prompt).
+Download and run the installer on Windows 10/11 (x64) to choose your destination folder, create Desktop & Start Menu shortcuts, and launch **Laptop Setup**. No external runtime required (if Edge WebView2 is missing on a stripped Windows 10 image, the binary offers an automatic bootstrapper prompt).
 
 ## Features
 
@@ -33,6 +33,7 @@ Download and run directly on Windows 10/11. No external runtime or installer req
 | **PowerShell 7** | `Microsoft.PowerShell` | MSIX Bundle (`.msixbundle`) | Auto-adds Starship prompt initialization to `$PROFILE` (`Microsoft.PowerShell_profile.ps1`) |
 | **Starship** | `Starship.Starship` | WiX (`.msi`) | Custom `APPLICATIONFOLDER`, latest `starship-x86_64-pc-windows-msvc.msi` GitHub release fallback |
 | **Steam** | `Valve.Steam` | NSIS (`.exe`) | Custom `/S /D=<dir>`, official Steam CDN multi-mirror fallback |
+| **Google Chrome** | `Google.Chrome` | WiX (`.msi`) | Official Google 64-bit Enterprise MSI silent fallback |
 
 ## CLI Usage
 
@@ -42,7 +43,7 @@ Download and run directly on Windows 10/11. No external runtime or installer req
 
 ## Repository Structure
 
-- `release/laptop-setup.exe` — Prebuilt standalone release binary.
+- `release/LaptopSetup-v0.4.14-win-x64.exe` — Versioned Windows x64 Setup installer (`release/laptop-setup.exe` synced for legacy self-update).
 - `setup-tool/` — Rust source (`tao` + `wry` WebView2 frontend, Win32 FFI detection/self-update backend).
 - `.github/workflows/release.yml` — Automated Windows x64 build, SignPath signing, and GitHub Release pipeline.
 - `settings.json`, `custom.css` — Personal Visual Studio Code configuration and styling.
@@ -57,6 +58,7 @@ Download and run directly on Windows 10/11. No external runtime or installer req
 ```powershell
 cargo test --manifest-path setup-tool/Cargo.toml
 cargo build --release --manifest-path setup-tool/Cargo.toml
+Copy-Item setup-tool\target\release\laptop-setup.exe release\LaptopSetup-v0.4.14-win-x64.exe -Force
 Copy-Item setup-tool\target\release\laptop-setup.exe release\laptop-setup.exe -Force
 ```
 

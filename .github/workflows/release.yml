@@ -13,9 +13,23 @@ jobs:
   build:
     name: Build Windows x64 Binary
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.pkg_ver.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Read package version
+        id: pkg_ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -match '^v\d+\.\d+\.\d+') {
+            $v = $env:GITHUB_REF_NAME
+          } else {
+            $m = Select-String -Path setup-tool/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+            $v = "v" + $m.Matches[0].Groups[1].Value
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -81,17 +95,20 @@ jobs:
 
       - name: Prepare final release assets and SHA-256 checksum
         shell: pwsh
+        env:
+          PKG_VER: ${{ needs.build.outputs.version }}
         run: |
+          $assetName = "LaptopSetup-$env:PKG_VER-win-x64.exe"
           New-Item -ItemType Directory -Path release-assets -Force | Out-Null
           if (Test-Path "dist-signed/laptop-setup.exe") {
-            Copy-Item "dist-signed/laptop-setup.exe" "release-assets/laptop-setup.exe" -Force
-            Write-Host "Using SignPath-signed binary."
+            Copy-Item "dist-signed/laptop-setup.exe" "release-assets/$assetName" -Force
+            Write-Host "Using SignPath-signed binary: $assetName"
           } else {
-            Copy-Item "dist/laptop-setup.exe" "release-assets/laptop-setup.exe" -Force
-            Write-Host "SignPath secret not configured yet; using unsigned CI build."
+            Copy-Item "dist/laptop-setup.exe" "release-assets/$assetName" -Force
+            Write-Host "SignPath secret not configured yet; using unsigned CI build: $assetName"
           }
-          $hash = (Get-FileHash "release-assets/laptop-setup.exe" -Algorithm SHA256).Hash.ToLower()
-          "$hash  laptop-setup.exe" | Set-Content -Path "release-assets/SHA256SUMS.txt" -Encoding ascii
+          $hash = (Get-FileHash "release-assets/$assetName" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $assetName" | Set-Content -Path "release-assets/SHA256SUMS.txt" -Encoding ascii
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -99,5 +116,5 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            release-assets/laptop-setup.exe
+            release-assets/LaptopSetup-*.exe
             release-assets/SHA256SUMS.txt

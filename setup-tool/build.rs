@@ -6,7 +6,7 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/logo/logo.ico");
         res.set("ProductName", "Laptop Setup");
-        res.set("FileDescription", "Laptop Setup");
+        res.set("FileDescription", "Laptop Setup (Windows x64)");
         if let Err(err) = res.compile() {
             println!("cargo:warning=failed to embed Windows resources: {err}");
         }

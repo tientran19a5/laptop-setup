@@ -478,8 +478,28 @@ pub fn perform_self_update_async(bus: EventBus) {
         let mut downloaded = false;
 
         // Download using immutable commit SHA first (0s CDN cache lag, 0 API rate limit), then branch raw fallback
+        let mut remote_ver_opt = None;
+        for &slug in REPO_SLUGS {
+            let cargo_url = format!(
+                "https://raw.githubusercontent.com/{}/{}/setup-tool/Cargo.toml",
+                slug, git_ref
+            );
+            if let Some(txt) = fetch_text_with_curl(&cargo_url) {
+                if let Some(v) = parse_cargo_toml_version(&txt) {
+                    remote_ver_opt = Some(v);
+                    break;
+                }
+            }
+        }
+
         let mut candidate_urls: Vec<String> = Vec::new();
         for &slug in REPO_SLUGS {
+            if let Some(ref rv) = remote_ver_opt {
+                candidate_urls.push(format!(
+                    "https://raw.githubusercontent.com/{}/{}/release/LaptopSetup-v{}-win-x64.exe",
+                    slug, git_ref, rv
+                ));
+            }
             candidate_urls.push(format!(
                 "https://raw.githubusercontent.com/{}/{}/release/laptop-setup.exe",
                 slug, git_ref
