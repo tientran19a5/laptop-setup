@@ -196,6 +196,7 @@
       errFallback: 'Đã xảy ra lỗi khi cài đặt.',
       m_registry: 'Windows Registry', m_msix: 'Gói ứng dụng MSIX', m_directory: 'Thư mục cài đặt', m_path: 'Biến môi trường PATH',
       msixNote: 'Gói ứng dụng MSIX do Windows quản lý thư mục cài đặt.',
+      fixedDirNote: 'Thư mục cài đặt được trình cài đặt chính chủ quản lý tự động.',
       termSecTitle: 'Môi trường Dev Terminal (PowerShell 7 • Starship • ComicShannsMono)',
       termDirLbl: 'Thư mục mặc định:',
       termDirPh: '%USERPROFILE%\\dev',
@@ -262,6 +263,7 @@
       errFallback: 'An error occurred during installation.',
       m_registry: 'Windows Registry', m_msix: 'MSIX package', m_directory: 'Install folder', m_path: 'PATH variable',
       msixNote: 'MSIX package location is managed automatically by Windows.',
+      fixedDirNote: 'Install location is managed automatically by the official installer.',
       termSecTitle: 'Terminal Dev Setup (PowerShell 7 • Starship • ComicShannsMono)',
       termDirLbl: 'Default folder:',
       termDirPh: '%USERPROFILE%\\dev',
@@ -874,14 +876,15 @@
       chkEl.disabled = isLocked;
       chkEl.checked = selectedIds.has(id);
 
+      const hideDirPicker = a.is_msix || a.custom_dir_supported === false;
       dirEl.disabled = isLocked;
-      dirEl.style.display = a.is_msix ? 'none' : '';
-      rowEl.querySelector('[data-role="lbl-dirinput"]').style.display = a.is_msix ? 'none' : '';
+      dirEl.style.display = hideDirPicker ? 'none' : '';
+      rowEl.querySelector('[data-role="lbl-dirinput"]').style.display = hideDirPicker ? 'none' : '';
       const msixNoteEl = document.getElementById('msix-note-' + id);
-      msixNoteEl.style.display = a.is_msix ? '' : 'none';
-      msixNoteEl.textContent = T('msixNote');
-      document.getElementById('browse-' + id).style.display = a.is_msix ? 'none' : '';
-      document.getElementById('default-' + id).style.display = a.is_msix ? 'none' : '';
+      msixNoteEl.style.display = hideDirPicker ? '' : 'none';
+      msixNoteEl.textContent = a.is_msix ? T('msixNote') : T('fixedDirNote');
+      document.getElementById('browse-' + id).style.display = hideDirPicker ? 'none' : '';
+      document.getElementById('default-' + id).style.display = hideDirPicker ? 'none' : '';
       document.getElementById('browse-' + id).disabled = isLocked;
       document.getElementById('default-' + id).disabled = isLocked;
       document.getElementById('openfolder-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
@@ -1129,7 +1132,7 @@
         } else if (a.status_kind === 'not_installed') {
           chipEl.className = 'chip warn';
           chipTxt.textContent = T('chipMissing');
-          const targetPreview = effectiveDir ? T('target', { dir: effectiveDir }) : T('targetDefault');
+          const targetPreview = (!hideDirPicker && effectiveDir) ? T('target', { dir: effectiveDir }) : T('targetDefault');
           let gitSubHtml = '';
           if (id === 'git') {
             const dn = (document.getElementById('git-name')?.value || s.git_draft_name || '').trim();

@@ -160,6 +160,7 @@ struct AppCardPayload<'a> {
     default_dir: &'a str,
     custom_dir: &'a str,
     is_msix: bool,
+    custom_dir_supported: bool,
     pinned: bool,
     status_kind: &'a str,
     version: Option<&'a str>,
@@ -796,6 +797,11 @@ impl AppController {
                 default_dir: &item.default_dir,
                 custom_dir: &item.custom_dir,
                 is_msix: matches!(item.spec.installer_kind, InstallerKind::Msix),
+                custom_dir_supported: !matches!(item.spec.installer_kind, InstallerKind::Msix)
+                    && !matches!(
+                        item.spec.installer_kind,
+                        InstallerKind::WixMsi { location_prop } if location_prop.trim().is_empty()
+                    ),
                 pinned: self.pinned_apps.iter().any(|id| id == item.spec.id),
                 status_kind,
                 version,

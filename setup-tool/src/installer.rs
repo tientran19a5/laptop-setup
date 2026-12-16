@@ -803,7 +803,16 @@ pub fn install_app_async(
             crate::win32::clean_stale_steam_hkcu_path();
         }
 
-        let dir_hint = custom_dir.as_deref();
+        let supports_custom_dir = match spec.installer_kind {
+            InstallerKind::Msix => false,
+            InstallerKind::WixMsi { location_prop } => !location_prop.trim().is_empty(),
+            _ => true,
+        };
+        let dir_hint = if supports_custom_dir {
+            custom_dir.as_deref()
+        } else {
+            None
+        };
         if let Some(dir) = dir_hint {
             let _ = fs::create_dir_all(dir);
         }
@@ -845,10 +854,12 @@ pub fn install_app_async(
                         wg_args.push(winget_override);
                     }
                 }
-                InstallerKind::WixMsi { .. } => {
-                    if let Some(dir) = dir_hint {
-                        wg_args.push("--location".to_string());
-                        wg_args.push(dir.to_string());
+                InstallerKind::WixMsi { location_prop } => {
+                    if !location_prop.trim().is_empty() {
+                        if let Some(dir) = dir_hint {
+                            wg_args.push("--location".to_string());
+                            wg_args.push(dir.to_string());
+                        }
                     }
                 }
                 InstallerKind::Nsis => {
