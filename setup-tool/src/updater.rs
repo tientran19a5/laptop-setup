@@ -1,5 +1,6 @@
-use crate::detector::{extract_json_string_field, CREATE_NO_WINDOW};
+use crate::detector::CREATE_NO_WINDOW;
 use crate::installer::{EventBus, WorkerEvent};
+use std::collections::HashMap;
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,6 @@ struct CheckCache {
     last_checked_at: Option<Instant>,
     last_evaluated_commit: Option<String>,
     detected_commit: Option<String>,
-    expected_exe_blob_sha: Option<String>,
 }
 
 fn cache() -> &'static Mutex<CheckCache> {
@@ -34,7 +34,6 @@ fn cache() -> &'static Mutex<CheckCache> {
             last_checked_at: None,
             last_evaluated_commit: None,
             detected_commit: None,
-            expected_exe_blob_sha: None,
         })
     })
 }
@@ -47,21 +46,50 @@ pub struct SelfUpdateState {
     pub error: Option<String>,
 }
 
-/// Deletes `<current_exe>.old` left behind after a self-update hot-swap.
+/// Removes `<exe>.old` and any `<exe>.old.<pid>` backups in the same directory; returns remaining count.
+pub fn cleanup_old_binaries_in_dir(exe: &Path) -> usize {
+    let old_path = old_backup_path(exe);
+    if old_path.exists() {
+        let _ = fs::remove_file(&old_path);
+    }
+    let Some(dir) = exe.parent() else {
+        return usize::from(old_path.exists());
+    };
+    let Some(exe_name) = exe.file_name().and_then(|s| s.to_str()) else {
+        return usize::from(old_path.exists());
+    };
+    let prefix = format!("{}.old.", exe_name).to_ascii_lowercase();
+    let mut remaining = usize::from(old_path.exists());
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let matches = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|n| n.to_ascii_lowercase().starts_with(&prefix))
+                .unwrap_or(false);
+            if matches && p.is_file() && fs::remove_file(&p).is_err() {
+                remaining += 1;
+            }
+        }
+    }
+    remaining
+}
+
+/// Deletes `<current_exe>.old` (and `.old.<pid>`) left behind after a self-update hot-swap.
 pub fn cleanup_old_binary_async() {
     let Ok(cur) = std::env::current_exe() else {
         return;
     };
-    let old_path = old_backup_path(&cur);
-    if !old_path.exists() {
+    if cleanup_old_binaries_in_dir(&cur) == 0 {
         return;
     }
     std::thread::spawn(move || {
-        for _ in 0..8 {
-            if fs::remove_file(&old_path).is_ok() || !old_path.exists() {
+        for _ in 0..20 {
+            if cleanup_old_binaries_in_dir(&cur) == 0 {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(250));
         }
     });
 }
@@ -72,9 +100,9 @@ fn old_backup_path(exe: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-fn staging_new_path(exe: &Path) -> PathBuf {
-    let mut s = exe.as_os_str().to_os_string();
-    s.push(".new");
+fn staging_in_target_dir(target_exe: &Path) -> PathBuf {
+    let mut s = target_exe.as_os_str().to_os_string();
+    s.push(format!(".staging.{}", std::process::id()));
     PathBuf::from(s)
 }
 
@@ -322,21 +350,47 @@ pub fn check_self_update_async(bus: EventBus, force: bool) {
     });
 }
 
-fn fetch_remote_exe_blob_sha(git_ref: &str) -> Option<String> {
+pub fn parse_release_dir_shas(json: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(json)
+    else {
+        return map;
+    };
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let Some(name) = obj.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(sha) = obj.get("sha").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            map.insert(name.to_ascii_lowercase(), sha.to_ascii_lowercase());
+        }
+    }
+    map
+}
+
+fn fetch_release_dir_shas(git_ref: &str) -> HashMap<String, String> {
     for &slug in REPO_SLUGS {
         let api_url = format!(
-            "https://api.github.com/repos/{}/contents/release/laptop-setup.exe?ref={}",
+            "https://api.github.com/repos/{}/contents/release?ref={}",
             slug, git_ref
         );
         if let Some(api_json) = fetch_text_with_curl(&api_url) {
-            if let Some(sha) = extract_json_string_field(&api_json, "sha") {
-                if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Some(sha.to_ascii_lowercase());
-                }
+            let map = parse_release_dir_shas(&api_json);
+            if !map.is_empty() {
+                return map;
             }
         }
     }
-    None
+    HashMap::new()
+}
+
+pub fn should_cache_evaluated_commit(remote_ver: Option<&str>) -> bool {
+    remote_ver.is_some()
 }
 
 fn check_self_update_internal(bus: &EventBus, force: bool) {
@@ -396,11 +450,10 @@ fn check_self_update_internal(bus: &EventBus, force: bool) {
 
     if let Some(ref sha) = head_sha {
         if let Ok(mut guard) = cache().lock() {
-            if guard.detected_commit.as_deref() != Some(sha.as_str()) {
-                guard.expected_exe_blob_sha = None;
-            }
-            guard.last_evaluated_commit = Some(sha.clone());
             guard.detected_commit = Some(sha.clone());
+            if should_cache_evaluated_commit(remote_ver.as_deref()) {
+                guard.last_evaluated_commit = Some(sha.clone());
+            }
         }
     }
 
@@ -438,6 +491,129 @@ fn verify_update_binary(path: &Path, expected_sha: Option<&str>) -> bool {
     verify_update_binary_bytes(&bytes, expected_sha)
 }
 
+/// Atomically swaps `source_new` into `target_exe` (safe across drives and when `.old` is locked).
+pub fn swap_binary_in_place(
+    source_new: &Path,
+    target_exe: &Path,
+) -> std::io::Result<Option<PathBuf>> {
+    if let Some(parent) = target_exe.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let staging = staging_in_target_dir(target_exe);
+    let _ = fs::remove_file(&staging);
+    fs::copy(source_new, &staging)?;
+
+    if target_exe.exists() {
+        let primary_old = old_backup_path(target_exe);
+        let _ = fs::remove_file(&primary_old);
+        let backup = if primary_old.exists() {
+            PathBuf::from(format!("{}.{}", primary_old.display(), std::process::id()))
+        } else {
+            primary_old
+        };
+
+        if let Err(e) = fs::rename(target_exe, &backup) {
+            let _ = fs::remove_file(&staging);
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&staging, target_exe) {
+            let _ = fs::rename(&backup, target_exe);
+            let _ = fs::remove_file(&staging);
+            return Err(e);
+        }
+        Ok(Some(backup))
+    } else {
+        if let Err(e) = fs::rename(&staging, target_exe) {
+            let _ = fs::remove_file(&staging);
+            return Err(e);
+        }
+        Ok(None)
+    }
+}
+
+fn is_sharing_violation(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(32)
+}
+
+fn is_permission_denied(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(5)
+}
+
+pub fn run_elevated_apply_update(target_exe: &Path) -> i32 {
+    let Ok(cur_exe) = std::env::current_exe() else {
+        return 2;
+    };
+    if !verify_update_binary(&cur_exe, None) {
+        return 2;
+    }
+    for attempt in 0..10 {
+        match swap_binary_in_place(&cur_exe, target_exe) {
+            Ok(_) => return 0,
+            Err(e) if is_sharing_violation(&e) && attempt + 1 < 10 => {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            Err(e) if is_permission_denied(&e) => return 5,
+            Err(_) => return 1,
+        }
+    }
+    1
+}
+
+pub fn apply_binary_with_uac_fallback(
+    source_new: &Path,
+    target_exe: &Path,
+    bus: Option<&EventBus>,
+) -> Result<(), String> {
+    let mut last_err = None;
+    for attempt in 0..8 {
+        match swap_binary_in_place(source_new, target_exe) {
+            Ok(_) => return Ok(()),
+            Err(e) if is_sharing_violation(&e) && attempt + 1 < 8 => {
+                last_err = Some(e);
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            Err(e) => {
+                last_err = Some(e);
+                break;
+            }
+        }
+    }
+
+    let err = last_err.unwrap_or_else(|| std::io::Error::other("Unknown file swap error"));
+    if is_permission_denied(&err) {
+        if let Some(b) = bus {
+            b.push(WorkerEvent::Log(crate::tr!(
+                "ℹ Thư mục cài đặt cần quyền Quản trị viên; đang yêu cầu UAC...",
+                "ℹ Destination folder requires Administrator permission; requesting UAC..."
+            )));
+        }
+        let params = format!("--apply-update \"{}\"", target_exe.display());
+        return match crate::win32::run_elevated_and_wait(
+            &source_new.to_string_lossy(),
+            &params,
+            None,
+            60_000,
+        ) {
+            Ok(Some(0)) if target_exe.is_file() => Ok(()),
+            Err(crate::win32::ElevatedRunError::Cancelled) => Err(crate::tr!(
+                "Đã hủy cấp quyền Quản trị viên (UAC) khi cập nhật.",
+                "Administrator permission (UAC) was cancelled during update."
+            )),
+            _ => Err(crate::tr!(
+                "Không thể ghi file cập nhật với quyền Quản trị viên.",
+                "Could not write update file with Administrator permission."
+            )),
+        };
+    }
+
+    Err(crate::tr!(
+        "Không thể cập nhật tệp thực thi: {}",
+        "Could not replace executable: {}",
+        err
+    ))
+}
+
 pub fn perform_self_update_async(bus: EventBus) {
     std::thread::spawn(move || {
         let cur_exe = match std::env::current_exe() {
@@ -452,9 +628,11 @@ pub fn perform_self_update_async(bus: EventBus) {
             }
         };
 
-        let new_exe = staging_new_path(&cur_exe);
-        let old_exe = old_backup_path(&cur_exe);
-        let _ = fs::remove_file(&new_exe);
+        let temp_new = std::env::temp_dir().join(format!(
+            "laptop-setup-update-{}.exe",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&temp_new);
 
         bus.push(WorkerEvent::Log(crate::tr!(
             "▶ Đang tải bản Laptop Setup mới nhất từ GitHub...",
@@ -465,16 +643,9 @@ pub fn perform_self_update_async(bus: EventBus) {
             .or_else(|| cache().lock().ok().and_then(|g| g.detected_commit.clone()))
             .unwrap_or_else(|| "main".to_string());
 
-        let cached_sha = cache().lock().ok().and_then(|g| {
-            if g.detected_commit.as_deref() == Some(git_ref.as_str()) {
-                g.expected_exe_blob_sha.clone()
-            } else {
-                None
-            }
-        });
-        let expected_sha = cached_sha.or_else(|| fetch_remote_exe_blob_sha(&git_ref));
-
-        let new_str = new_exe.to_string_lossy().to_string();
+        let release_shas = fetch_release_dir_shas(&git_ref);
+        let fallback_sha = release_shas.get("laptop-setup.exe").cloned();
+        let temp_str = temp_new.to_string_lossy().to_string();
         let mut downloaded = false;
 
         // Download using immutable commit SHA first (0s CDN cache lag, 0 API rate limit), then branch raw fallback
@@ -492,26 +663,42 @@ pub fn perform_self_update_async(bus: EventBus) {
             }
         }
 
-        let mut candidate_urls: Vec<String> = Vec::new();
+        let mut candidates: Vec<(String, Option<String>)> = Vec::new();
         for &slug in REPO_SLUGS {
             if let Some(ref rv) = remote_ver_opt {
-                candidate_urls.push(format!(
-                    "https://raw.githubusercontent.com/{}/{}/release/LaptopSetup-v{}-win-x64.exe",
-                    slug, git_ref, rv
+                let asset_name = format!("LaptopSetup-v{}-win-x64.exe", rv);
+                let sha = release_shas
+                    .get(&asset_name.to_ascii_lowercase())
+                    .cloned()
+                    .or_else(|| fallback_sha.clone());
+                candidates.push((
+                    format!(
+                        "https://raw.githubusercontent.com/{}/{}/release/{}",
+                        slug, git_ref, asset_name
+                    ),
+                    sha,
                 ));
             }
-            candidate_urls.push(format!(
-                "https://raw.githubusercontent.com/{}/{}/release/laptop-setup.exe",
-                slug, git_ref
+            candidates.push((
+                format!(
+                    "https://raw.githubusercontent.com/{}/{}/release/laptop-setup.exe",
+                    slug, git_ref
+                ),
+                fallback_sha.clone(),
             ));
-            candidate_urls.push(format!(
-                "https://github.com/{}/raw/{}/release/laptop-setup.exe",
-                slug, git_ref
+            candidates.push((
+                format!(
+                    "https://github.com/{}/raw/{}/release/laptop-setup.exe",
+                    slug, git_ref
+                ),
+                fallback_sha.clone(),
             ));
         }
 
-        for url in &candidate_urls {
-            let ok = Command::new("curl.exe")
+        let mut last_net_err = String::new();
+        for (url, expected_sha) in &candidates {
+            let _ = fs::remove_file(&temp_new);
+            let out = Command::new("curl.exe")
                 .args([
                     "-L",
                     "--fail",
@@ -531,53 +718,74 @@ pub fn perform_self_update_async(bus: EventBus) {
                     "-H",
                     "Cache-Control: no-cache",
                     "-o",
-                    &new_str,
+                    &temp_str,
                     url,
                 ])
                 .creation_flags(CREATE_NO_WINDOW)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
+                .output();
 
-            if ok && verify_update_binary(&new_exe, expected_sha.as_deref()) {
-                downloaded = true;
-                break;
+            match out {
+                Ok(o) if o.status.success() && verify_update_binary(&temp_new, expected_sha.as_deref()) => {
+                    downloaded = true;
+                    break;
+                }
+                Ok(o) => {
+                    let s = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    if !s.is_empty() {
+                        last_net_err = s;
+                    }
+                }
+                Err(e) => {
+                    last_net_err = e.to_string();
+                }
             }
-            let _ = fs::remove_file(&new_exe);
+            let _ = fs::remove_file(&temp_new);
         }
 
         if !downloaded {
-            let msg = crate::tr!(
-                "Không tải được file cập nhật hợp lệ từ GitHub (kiểm tra kết nối mạng).",
-                "Could not download a valid update from GitHub (check your network connection)."
-            );
+            for (url, expected_sha) in &candidates {
+                let _ = fs::remove_file(&temp_new);
+                let ps_cmd = format!(
+                    "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '{}' -OutFile '{}' -UseBasicParsing",
+                    url.replace('\'', "''"),
+                    temp_str.replace('\'', "''")
+                );
+                if let Ok(o) = Command::new("powershell.exe")
+                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                {
+                    if o.status.success() && verify_update_binary(&temp_new, expected_sha.as_deref()) {
+                        downloaded = true;
+                        break;
+                    }
+                }
+                let _ = fs::remove_file(&temp_new);
+            }
+        }
+
+        if !downloaded {
+            let _ = fs::remove_file(&temp_new);
+            let msg = if last_net_err.is_empty() {
+                crate::tr!(
+                    "Không tải được file cập nhật hợp lệ từ GitHub (kiểm tra kết nối mạng).",
+                    "Could not download a valid update from GitHub (check your network connection)."
+                )
+            } else {
+                crate::tr!(
+                    "Không tải được file cập nhật hợp lệ từ GitHub ({}).",
+                    "Could not download a valid update from GitHub ({}).",
+                    last_net_err
+                )
+            };
             bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
             bus.push(WorkerEvent::SelfUpdateFailed(msg));
             return;
         }
 
-        // Atomic swap: move running exe -> .old, move .new -> current_exe
-        let _ = fs::remove_file(&old_exe);
-        if let Err(e) = fs::rename(&cur_exe, &old_exe) {
-            let _ = fs::remove_file(&new_exe);
-            let msg = crate::tr!(
-                "Không thể tráo file đang chạy: {}",
-                "Could not replace the running file: {}",
-                e
-            );
-            bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
-            bus.push(WorkerEvent::SelfUpdateFailed(msg));
-            return;
-        }
-
-        if let Err(e) = fs::rename(&new_exe, &cur_exe) {
-            let _ = fs::rename(&old_exe, &cur_exe);
-            let _ = fs::remove_file(&new_exe);
-            let msg = crate::tr!(
-                "Không thể ghi file mới: {}",
-                "Could not write the new file: {}",
-                e
-            );
+        let swap_res = apply_binary_with_uac_fallback(&temp_new, &cur_exe, Some(&bus));
+        let _ = fs::remove_file(&temp_new);
+        if let Err(msg) = swap_res {
             bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
             bus.push(WorkerEvent::SelfUpdateFailed(msg));
             return;
@@ -588,6 +796,7 @@ pub fn perform_self_update_async(bus: EventBus) {
             "✔ Update complete! Restarting into the new version..."
         )));
 
+        crate::tray::release_single_instance_mutex();
         let _ = Command::new(&cur_exe).arg("--restarted").spawn();
         std::thread::sleep(Duration::from_millis(150));
         bus.push(WorkerEvent::SelfUpdateRelaunching);
@@ -648,5 +857,59 @@ edition = "2021"
         let mut html = vec![b'<'; 250_000];
         html[..15].copy_from_slice(b"<!DOCTYPE html>");
         assert!(!verify_update_binary_bytes(&html, None));
+    }
+
+    #[test]
+    fn test_parse_release_dir_shas_extracts_both_assets() {
+        let sample = r#"[
+            {"name": "laptop-setup.exe", "sha": "aac51c3000000000000000000000000000000001"},
+            {"name": "LaptopSetup-v0.4.18-win-x64.exe", "sha": "AAC51C3000000000000000000000000000000002"},
+            {"name": "README.txt", "sha": "invalid"}
+        ]"#;
+        let map = parse_release_dir_shas(sample);
+        assert_eq!(
+            map.get("laptop-setup.exe").map(String::as_str),
+            Some("aac51c3000000000000000000000000000000001")
+        );
+        assert_eq!(
+            map.get("laptopsetup-v0.4.18-win-x64.exe").map(String::as_str),
+            Some("aac51c3000000000000000000000000000000002")
+        );
+        assert!(!map.contains_key("readme.txt"));
+    }
+
+    #[test]
+    fn test_swap_binary_in_place_and_locked_old_fallback() {
+        let base = std::env::temp_dir().join(format!("laptop-setup-swap-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let src_dir = base.join("src");
+        let dst_dir = base.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let source_new = src_dir.join("new.exe");
+        let target_exe = dst_dir.join("Laptop Setup.exe");
+        fs::write(&target_exe, b"old-bytes").unwrap();
+        fs::write(&source_new, b"new-bytes").unwrap();
+
+        let backup1 = swap_binary_in_place(&source_new, &target_exe).unwrap();
+        assert!(backup1.is_some());
+        assert_eq!(fs::read(&target_exe).unwrap(), b"new-bytes");
+        assert_eq!(fs::read(backup1.unwrap()).unwrap(), b"old-bytes");
+
+        // Second swap when `.old` is still present/locked should fall back to `.old.<pid>` and cleanup should clear it.
+        fs::write(&source_new, b"newer-bytes").unwrap();
+        let backup2 = swap_binary_in_place(&source_new, &target_exe).unwrap();
+        assert!(backup2.is_some());
+        assert_eq!(fs::read(&target_exe).unwrap(), b"newer-bytes");
+        assert_eq!(cleanup_old_binaries_in_dir(&target_exe), 0);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_should_cache_evaluated_commit_requires_remote_version() {
+        assert!(!should_cache_evaluated_commit(None));
+        assert!(should_cache_evaluated_commit(Some("0.4.19")));
     }
 }

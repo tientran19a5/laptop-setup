@@ -1393,6 +1393,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     if let Some(ref th) = tray_handle {
                         th.destroy();
                     }
+                    crate::tray::release_single_instance_mutex();
                     if let Some(ref dir) = temp_cleanup_dir {
                         let _ = std::fs::remove_dir_all(dir);
                     }
@@ -1416,6 +1417,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     if let Some(ref th) = tray_handle {
                         th.destroy();
                     }
+                    crate::tray::release_single_instance_mutex();
                     if let Some(ref dir) = temp_cleanup_dir {
                         let _ = std::fs::remove_dir_all(dir);
                     }
@@ -1428,6 +1430,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                         if let Some(ref th) = tray_handle {
                             th.destroy();
                         }
+                        crate::tray::release_single_instance_mutex();
                         if let Some(ref dir) = temp_cleanup_dir {
                             let _ = std::fs::remove_dir_all(dir);
                         }

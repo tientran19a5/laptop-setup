@@ -353,16 +353,6 @@ pub fn run_wizard_install_async(opts: WizardInstallOptions, bus: EventBus) {
             }
         }
 
-        if let Err(e) = fs::create_dir_all(&target_dir) {
-            bus.push(WorkerEvent::WizardFinished(Err(crate::tr!(
-                "Không thể tạo thư mục {}: {}",
-                "Could not create folder {}: {}",
-                target_dir.display(),
-                e
-            ))));
-            return;
-        }
-
         bus.push(WorkerEvent::WizardProgress {
             step: crate::tr!(
                 "Đang cài đặt Laptop Setup.exe...",
@@ -385,29 +375,10 @@ pub fn run_wizard_install_async(opts: WizardInstallOptions, bus: EventBus) {
         };
 
         if !paths_equal(&cur_exe, &target_exe) {
-            let mut copy_err = None;
-            for attempt in 0..6 {
-                match fs::copy(&cur_exe, &target_exe) {
-                    Ok(_) => {
-                        copy_err = None;
-                        break;
-                    }
-                    Err(e) if attempt + 1 < 6 => {
-                        copy_err = Some(e);
-                        std::thread::sleep(std::time::Duration::from_millis(150));
-                    }
-                    Err(e) => {
-                        copy_err = Some(e);
-                    }
-                }
-            }
-            if let Some(e) = copy_err {
-                bus.push(WorkerEvent::WizardFinished(Err(crate::tr!(
-                    "Không thể chép file vào {} (hãy đóng bản đang chạy nếu có): {}",
-                    "Could not copy executable to {} (close any running instance first): {}",
-                    target_exe.display(),
-                    e
-                ))));
+            if let Err(err) =
+                crate::updater::apply_binary_with_uac_fallback(&cur_exe, &target_exe, Some(&bus))
+            {
+                bus.push(WorkerEvent::WizardFinished(Err(err)));
                 return;
             }
         }

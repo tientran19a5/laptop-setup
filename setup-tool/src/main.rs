@@ -68,6 +68,15 @@ fn run_cli_check() {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--apply-update") {
+        let code = match args.get(pos + 1) {
+            Some(target) => updater::run_elevated_apply_update(std::path::Path::new(target)),
+            None => 2,
+        };
+        std::process::exit(code);
+    }
+
     updater::cleanup_old_binary_async();
 
     if std::env::args().any(|a| a == "--check") {

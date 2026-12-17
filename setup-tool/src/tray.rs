@@ -58,6 +58,7 @@ const TPM_RETURNCMD: UINT = 0x0100;
 const TPM_NONOTIFY: UINT = 0x0080;
 
 const ERROR_ALREADY_EXISTS: DWORD = 183;
+const MSGFLT_ALLOW: DWORD = 1;
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE_NAME: &str = "LaptopSetup";
 const TRAY_CLASS_NAME: &str = "LaptopSetupTrayWindowClass";
@@ -215,6 +216,12 @@ extern "system" {
     ) -> BOOL;
     fn DestroyMenu(hMenu: HMENU) -> BOOL;
     fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+    fn ChangeWindowMessageFilterEx(
+        hwnd: HWND,
+        message: UINT,
+        action: DWORD,
+        pChangeFilterStruct: *mut c_void,
+    ) -> BOOL;
 }
 
 #[link(name = "shell32")]
@@ -313,6 +320,8 @@ impl TrayHandle {
                 let _ = tx.send(0);
                 return;
             }
+            let _ = ChangeWindowMessageFilterEx(hwnd, WM_SHOW_EXISTING, MSGFLT_ALLOW, null_mut());
+            let _ = ChangeWindowMessageFilterEx(hwnd, WM_EXIT_APP, MSGFLT_ALLOW, null_mut());
 
             let mut hicon = LoadImageW(
                 hinst,
@@ -516,15 +525,34 @@ unsafe extern "system" fn tray_wnd_proc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-pub struct SingleInstanceGuard(isize);
+static ACTIVE_MUTEX_HANDLE: AtomicIsize = AtomicIsize::new(0);
+
+pub fn release_single_instance_mutex() {
+    let raw = ACTIVE_MUTEX_HANDLE.swap(0, Ordering::SeqCst);
+    if raw != 0 {
+        unsafe {
+            CloseHandle(raw as HANDLE);
+        }
+    }
+}
+
+pub struct SingleInstanceGuard;
+
+impl SingleInstanceGuard {
+    fn from_handle(handle: HANDLE) -> Self {
+        let prev = ACTIVE_MUTEX_HANDLE.swap(handle as isize, Ordering::SeqCst);
+        if prev != 0 {
+            unsafe {
+                CloseHandle(prev as HANDLE);
+            }
+        }
+        Self
+    }
+}
 
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
-        if self.0 != 0 {
-            unsafe {
-                CloseHandle(self.0 as HANDLE);
-            }
-        }
+        release_single_instance_mutex();
     }
 }
 
@@ -539,17 +567,30 @@ fn force_kill_other_instances() -> bool {
         .unwrap_or(false)
 }
 
+fn is_single_instance_mutex_held() -> bool {
+    let mutex_w = to_wide(SINGLE_INSTANCE_MUTEX);
+    let handle = unsafe { CreateMutexW(null(), 0, mutex_w.as_ptr()) };
+    if handle.is_null() {
+        return false;
+    }
+    let held = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    unsafe {
+        CloseHandle(handle);
+    }
+    held
+}
+
 pub fn acquire_single_instance(wait_for_restart: bool) -> Option<SingleInstanceGuard> {
     let mutex_w = to_wide(SINGLE_INSTANCE_MUTEX);
-    let max_tries = if wait_for_restart { 20 } else { 1 };
+    let max_tries = if wait_for_restart { 40 } else { 1 };
     for attempt in 0..max_tries {
         let handle = unsafe { CreateMutexW(null(), 0, mutex_w.as_ptr()) };
         if handle.is_null() {
-            return Some(SingleInstanceGuard(0));
+            return Some(SingleInstanceGuard);
         }
         let err = unsafe { GetLastError() };
         if err != ERROR_ALREADY_EXISTS {
-            return Some(SingleInstanceGuard(handle as isize));
+            return Some(SingleInstanceGuard::from_handle(handle));
         }
         unsafe {
             CloseHandle(handle);
@@ -582,16 +623,28 @@ pub fn acquire_single_instance(wait_for_restart: bool) -> Option<SingleInstanceG
         }
         let handle = unsafe { CreateMutexW(null(), 0, mutex_w.as_ptr()) };
         if !handle.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
-            return Some(SingleInstanceGuard(handle as isize));
+            return Some(SingleInstanceGuard::from_handle(handle));
         }
         if !handle.is_null() {
             unsafe {
                 CloseHandle(handle);
             }
         }
-        return Some(SingleInstanceGuard(0));
+        return Some(SingleInstanceGuard);
     }
-    None
+
+    // Restarted process waited up to 6s and the old process still didn't exit cleanly: force-close it so the new version always opens.
+    request_existing_exit();
+    let handle = unsafe { CreateMutexW(null(), 0, mutex_w.as_ptr()) };
+    if !handle.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+        return Some(SingleInstanceGuard::from_handle(handle));
+    }
+    if !handle.is_null() {
+        unsafe {
+            CloseHandle(handle);
+        }
+    }
+    Some(SingleInstanceGuard)
 }
 
 pub fn is_auto_start_enabled() -> bool {
@@ -665,15 +718,25 @@ pub fn request_existing_exit() {
         unsafe {
             PostMessageW(existing, WM_EXIT_APP, 0, 0);
         }
-        for _ in 0..10 {
-            std::thread::sleep(std::time::Duration::from_millis(60));
-            if unsafe { FindWindowW(class_w.as_ptr(), null()) }.is_null() {
+        for _ in 0..15 {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            if unsafe { FindWindowW(class_w.as_ptr(), null()) }.is_null()
+                && !is_single_instance_mutex_held()
+            {
+                return;
+            }
+        }
+    } else if !is_single_instance_mutex_held() {
+        return;
+    }
+
+    if force_kill_other_instances() {
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if !is_single_instance_mutex_held() {
                 break;
             }
         }
-    }
-    if force_kill_other_instances() {
-        std::thread::sleep(std::time::Duration::from_millis(80));
     }
 }
 
