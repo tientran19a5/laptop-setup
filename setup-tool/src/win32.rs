@@ -24,8 +24,14 @@ pub const KEY_WOW64_64KEY: DWORD = 0x0100;
 pub const KEY_WOW64_32KEY: DWORD = 0x0200;
 pub const REG_SZ: DWORD = 1;
 pub const REG_EXPAND_SZ: DWORD = 2;
+pub const REG_DWORD: DWORD = 4;
 
+pub const SW_HIDE: i32 = 0;
 pub const SW_SHOW: i32 = 5;
+pub const SEE_MASK_NOCLOSEPROCESS: DWORD = 0x0000_0040;
+pub const INFINITE: DWORD = 0xFFFF_FFFF;
+pub const WAIT_TIMEOUT: DWORD = 0x0000_0102;
+pub const ERROR_CANCELLED: DWORD = 1223;
 pub const BIF_RETURNONLYFSDIRS: UINT = 0x0001;
 pub const BIF_NEWDIALOGSTYLE: UINT = 0x0040;
 pub const COINIT_APARTMENTTHREADED: DWORD = 0x2;
@@ -107,6 +113,10 @@ extern "system" {
     pub fn GlobalLock(hMem: HGLOBAL) -> *mut c_void;
     pub fn GlobalUnlock(hMem: HGLOBAL) -> BOOL;
     pub fn GlobalFree(hMem: HGLOBAL) -> HGLOBAL;
+    pub fn WaitForSingleObject(hHandle: *mut c_void, dwMilliseconds: DWORD) -> DWORD;
+    pub fn GetExitCodeProcess(hProcess: *mut c_void, lpExitCode: *mut DWORD) -> BOOL;
+    pub fn CloseHandle(hObject: *mut c_void) -> BOOL;
+    pub fn GetLastError() -> DWORD;
 }
 
 #[link(name = "advapi32")]
@@ -193,6 +203,25 @@ extern "system" {
     pub fn CoTaskMemFree(pv: *mut c_void);
 }
 
+#[repr(C)]
+pub struct SHELLEXECUTEINFOW {
+    pub cbSize: DWORD,
+    pub fMask: DWORD,
+    pub hwnd: HWND,
+    pub lpVerb: *const u16,
+    pub lpFile: *const u16,
+    pub lpParameters: *const u16,
+    pub lpDirectory: *const u16,
+    pub nShow: i32,
+    pub hInstApp: HINSTANCE,
+    pub lpIDList: *mut c_void,
+    pub lpClass: *const u16,
+    pub hkeyClass: HKEY,
+    pub dwHotKey: DWORD,
+    pub hIconOrMonitor: *mut c_void,
+    pub hProcess: *mut c_void,
+}
+
 #[link(name = "shell32")]
 extern "system" {
     pub fn SHBrowseForFolderW(lpbi: *mut BROWSEINFOW) -> *mut c_void;
@@ -212,6 +241,7 @@ extern "system" {
         lpDirectory: *const u16,
         nShowCmd: i32,
     ) -> HINSTANCE;
+    pub fn ShellExecuteExW(pExecInfo: *mut SHELLEXECUTEINFOW) -> BOOL;
 }
 
 #[link(name = "version")]
@@ -316,6 +346,27 @@ fn reg_query_string_handle(hkey: HKEY, value_w: &[u16]) -> Option<String> {
     }
 }
 
+fn reg_query_dword_handle(hkey: HKEY, value_w: &[u16]) -> Option<DWORD> {
+    let mut data_type: DWORD = 0;
+    let mut val: DWORD = 0;
+    let mut size_bytes: DWORD = std::mem::size_of::<DWORD>() as DWORD;
+    let status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            null_mut(),
+            &mut data_type,
+            (&mut val as *mut DWORD) as *mut u8,
+            &mut size_bytes,
+        )
+    };
+    if status == 0 && data_type == REG_DWORD && size_bytes == 4 {
+        Some(val)
+    } else {
+        None
+    }
+}
+
 /// Reads a `REG_SZ` or `REG_EXPAND_SZ` string from Windows Registry, checking 64-bit then 32-bit view.
 pub fn reg_read_string(root: HKEY, subkey: &str, value_name: &str) -> Option<String> {
     let subkey_w = to_wide(subkey);
@@ -385,14 +436,94 @@ pub fn clean_stale_steam_hkcu_path() {
 
 #[derive(Debug, Clone)]
 pub struct UninstallEntry {
+    pub subkey_name: String,
+    pub is_hklm: bool,
     pub display_name: String,
     pub publisher: Option<String>,
     pub display_version: Option<String>,
     pub install_location: Option<String>,
     pub display_icon: Option<String>,
+    pub uninstall_string: Option<String>,
+    pub quiet_uninstall_string: Option<String>,
+    pub windows_installer: bool,
 }
 
-/// Enumerates all `Uninstall` entries across HKCU (64-bit) and HKLM (64-bit + 32-bit) in one pass.
+fn read_uninstall_entry_from_handle(
+    sub_hkey: HKEY,
+    subkey_name: String,
+    is_hklm: bool,
+    allow_missing_display_name: bool,
+) -> Option<UninstallEntry> {
+    let val_display_name = to_wide("DisplayName");
+    let val_publisher = to_wide("Publisher");
+    let val_display_version = to_wide("DisplayVersion");
+    let val_install_location = to_wide("InstallLocation");
+    let val_display_icon = to_wide("DisplayIcon");
+    let val_uninstall_string = to_wide("UninstallString");
+    let val_quiet_uninstall_string = to_wide("QuietUninstallString");
+    let val_windows_installer = to_wide("WindowsInstaller");
+
+    let uninstall_string = reg_query_string_handle(sub_hkey, &val_uninstall_string);
+    let quiet_uninstall_string = reg_query_string_handle(sub_hkey, &val_quiet_uninstall_string);
+    let display_name = match reg_query_string_handle(sub_hkey, &val_display_name) {
+        Some(name) => name,
+        None if allow_missing_display_name
+            && (uninstall_string.is_some() || quiet_uninstall_string.is_some()) =>
+        {
+            subkey_name.clone()
+        }
+        None => return None,
+    };
+
+    Some(UninstallEntry {
+        subkey_name,
+        is_hklm,
+        display_name,
+        publisher: reg_query_string_handle(sub_hkey, &val_publisher),
+        display_version: reg_query_string_handle(sub_hkey, &val_display_version),
+        install_location: reg_query_string_handle(sub_hkey, &val_install_location),
+        display_icon: reg_query_string_handle(sub_hkey, &val_display_icon),
+        uninstall_string,
+        quiet_uninstall_string,
+        windows_installer: reg_query_dword_handle(sub_hkey, &val_windows_installer) == Some(1),
+    })
+}
+
+pub fn reg_read_uninstall_entry(root: HKEY, subkey_path: &str) -> Option<UninstallEntry> {
+    let subkey_w = to_wide(subkey_path);
+    let subkey_name = subkey_path
+        .rsplit('\\')
+        .next()
+        .unwrap_or(subkey_path)
+        .to_string();
+    let is_hklm = root == HKEY_LOCAL_MACHINE;
+
+    for view_flag in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+        let mut sub_hkey: HKEY = 0;
+        let status = unsafe {
+            RegOpenKeyExW(
+                root,
+                subkey_w.as_ptr(),
+                0,
+                KEY_READ | view_flag,
+                &mut sub_hkey,
+            )
+        };
+        if status != 0 {
+            continue;
+        }
+        let entry = read_uninstall_entry_from_handle(sub_hkey, subkey_name.clone(), is_hklm, true);
+        unsafe {
+            RegCloseKey(sub_hkey);
+        }
+        if entry.is_some() {
+            return entry;
+        }
+    }
+    None
+}
+
+/// Enumerates all `Uninstall` entries across HKCU (64-bit + 32-bit) and HKLM (64-bit + 32-bit) in one pass.
 pub fn enumerate_uninstall_entries() -> Vec<UninstallEntry> {
     let uninstall_w = to_wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall");
     let val_display_name = to_wide("DisplayName");
@@ -400,15 +531,20 @@ pub fn enumerate_uninstall_entries() -> Vec<UninstallEntry> {
     let val_display_version = to_wide("DisplayVersion");
     let val_install_location = to_wide("InstallLocation");
     let val_display_icon = to_wide("DisplayIcon");
+    let val_uninstall_string = to_wide("UninstallString");
+    let val_quiet_uninstall_string = to_wide("QuietUninstallString");
+    let val_windows_installer = to_wide("WindowsInstaller");
 
     let mut entries = Vec::new();
     let mut name_buf = [0u16; 256];
 
     for (root, view_flag) in [
         (HKEY_CURRENT_USER, KEY_WOW64_64KEY),
+        (HKEY_CURRENT_USER, KEY_WOW64_32KEY),
         (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
         (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
     ] {
+        let is_hklm = root == HKEY_LOCAL_MACHINE;
         let mut parent_hkey: HKEY = 0;
         let open_res = unsafe {
             RegOpenKeyExW(
@@ -446,6 +582,7 @@ pub fn enumerate_uninstall_entries() -> Vec<UninstallEntry> {
                 continue;
             }
 
+            let subkey_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
             let mut sub_hkey: HKEY = 0;
             let sub_open = unsafe {
                 RegOpenKeyExW(
@@ -462,11 +599,20 @@ pub fn enumerate_uninstall_entries() -> Vec<UninstallEntry> {
 
             if let Some(display_name) = reg_query_string_handle(sub_hkey, &val_display_name) {
                 entries.push(UninstallEntry {
+                    subkey_name,
+                    is_hklm,
                     display_name,
                     publisher: reg_query_string_handle(sub_hkey, &val_publisher),
                     display_version: reg_query_string_handle(sub_hkey, &val_display_version),
                     install_location: reg_query_string_handle(sub_hkey, &val_install_location),
                     display_icon: reg_query_string_handle(sub_hkey, &val_display_icon),
+                    uninstall_string: reg_query_string_handle(sub_hkey, &val_uninstall_string),
+                    quiet_uninstall_string: reg_query_string_handle(
+                        sub_hkey,
+                        &val_quiet_uninstall_string,
+                    ),
+                    windows_installer: reg_query_dword_handle(sub_hkey, &val_windows_installer)
+                        == Some(1),
                 });
             }
 
@@ -787,6 +933,83 @@ pub fn launch_executable(target: &str, working_dir: Option<&str>) -> bool {
         )
     };
     (res as usize) > 32
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElevatedRunError {
+    Cancelled,
+    TimedOut,
+    Failed(String),
+}
+
+/// Runs a process with UAC elevation (`"runas"`, `SW_HIDE`) and waits up to `timeout_ms`.
+pub fn run_elevated_and_wait(
+    file: &str,
+    params: &str,
+    working_dir: Option<&str>,
+    timeout_ms: DWORD,
+) -> Result<Option<i32>, ElevatedRunError> {
+    let verb_w = to_wide("runas");
+    let file_w = to_wide(file.trim().trim_matches('"'));
+    let params_trimmed = params.trim();
+    let params_w = (!params_trimmed.is_empty()).then(|| to_wide(params_trimmed));
+    let dir_w = working_dir
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(to_wide);
+
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as DWORD,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        hwnd: null_mut(),
+        lpVerb: verb_w.as_ptr(),
+        lpFile: file_w.as_ptr(),
+        lpParameters: params_w.as_ref().map_or(null(), |v| v.as_ptr()),
+        lpDirectory: dir_w.as_ref().map_or(null(), |v| v.as_ptr()),
+        nShow: SW_HIDE,
+        hInstApp: null_mut(),
+        lpIDList: null_mut(),
+        lpClass: null(),
+        hkeyClass: 0,
+        dwHotKey: 0,
+        hIconOrMonitor: null_mut(),
+        hProcess: null_mut(),
+    };
+
+    let ok = unsafe { ShellExecuteExW(&mut sei) };
+    if ok == 0 {
+        let err = unsafe { GetLastError() };
+        if err == ERROR_CANCELLED {
+            return Err(ElevatedRunError::Cancelled);
+        }
+        return Err(ElevatedRunError::Failed(format!(
+            "ShellExecuteExW failed (code {})",
+            err
+        )));
+    }
+
+    if sei.hProcess.is_null() {
+        return Ok(None);
+    }
+
+    let wait_res = unsafe { WaitForSingleObject(sei.hProcess, timeout_ms) };
+    if wait_res == WAIT_TIMEOUT {
+        unsafe {
+            CloseHandle(sei.hProcess);
+        }
+        return Err(ElevatedRunError::TimedOut);
+    }
+
+    let mut exit_code: DWORD = 0;
+    let got_code = unsafe { GetExitCodeProcess(sei.hProcess, &mut exit_code) };
+    unsafe {
+        CloseHandle(sei.hProcess);
+    }
+    if got_code != 0 {
+        Ok(Some(exit_code as i32))
+    } else {
+        Ok(None)
+    }
 }
 
 pub fn copy_to_clipboard(text: &str) -> bool {
@@ -1138,5 +1361,10 @@ mod tests {
         let _ = std::fs::remove_file(&lnk);
         assert!(bytes.len() > 20);
         assert_eq!(&bytes[..4], &[0x4C, 0x00, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn test_shellexecuteinfow_size_matches_win32_x64() {
+        assert_eq!(std::mem::size_of::<SHELLEXECUTEINFOW>(), 112);
     }
 }

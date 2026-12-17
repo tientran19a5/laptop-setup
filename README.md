@@ -8,7 +8,7 @@ Standalone Windows utility (`~829 KB` single `.exe`) for inspecting installed so
 
 ## Download
 
-**[Download `LaptopSetup-v0.4.17-win-x64.exe` (Windows 10 / 11 • 64-bit)](../../raw/main/release/LaptopSetup-v0.4.17-win-x64.exe)** · **[All GitHub Releases](../../releases)**
+**[Download `LaptopSetup-v0.4.18-win-x64.exe` (Windows 10 / 11 • 64-bit)](../../raw/main/release/LaptopSetup-v0.4.18-win-x64.exe)** · **[All GitHub Releases](../../releases)**
 
 Download and run the installer on Windows 10/11 (x64) to choose your destination folder, create Desktop & Start Menu shortcuts, and launch **Laptop Setup**. No external runtime required (if Edge WebView2 is missing on a stripped Windows 10 image, the binary offers an automatic bootstrapper prompt).
 
@@ -18,6 +18,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 - **High-Density Dashboard**: Compact expandable list built for 20+ applications, with instant search (`/` or `Ctrl+F`), status filters (`All`, `Missing`, `Installed`), a global base directory setter, and a collapsible activity log.
 - **Bilingual & Dual-Theme Interface**: Instant **English / Vietnamese (`EN` / `VI`)** language toggle and **Light / Dark** theme toggle (synced with the native Windows title bar and persisted in `%APPDATA%\laptop-setup\settings.json`, auto-detecting system locale and theme on first launch).
 - **Sequential Batch Installation**: Multi-select checkboxes queue selected applications one-by-one to prevent `msiexec` and `winget` lock collisions.
+- **Silent Single & Batch Uninstall**: Uninstall individual installed apps or batch-uninstall checked apps sequentially through an in-app confirmation modal, trying `winget uninstall --silent` first and falling back to native AppX/MSI/Registry/EXE silent uninstallers with automatic UAC elevation when required.
 - **Resilient Silent Installers**: Pins `winget` to `--source winget --force` to avoid `msstore` correlation failures, and automatically falls back to official vendor/GitHub mirrors with retry logic and live MB/percentage progress.
 - **In-Place Self-Update**: Compares both `Cargo.toml` semver and the exact Git blob SHA-1 against `main` on GitHub, offering a 1-click atomic binary swap and automatic relaunch when a newer build is pushed.
 - **Headless CLI Mode**: Pass `--check` to output current detection results as JSON.
@@ -43,7 +44,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 
 ## Repository Structure
 
-- `release/LaptopSetup-v0.4.17-win-x64.exe` — Versioned Windows x64 Setup installer (`release/laptop-setup.exe` synced for legacy self-update).
+- `release/LaptopSetup-v0.4.18-win-x64.exe` — Versioned Windows x64 Setup installer (`release/laptop-setup.exe` synced for legacy self-update).
 - `setup-tool/` — Rust source (`tao` + `wry` WebView2 frontend, Win32 FFI detection/self-update backend).
 - `.github/workflows/release.yml` — Automated Windows x64 build, SignPath signing, and GitHub Release pipeline.
 - `settings.json`, `custom.css` — Personal Visual Studio Code configuration and styling.
@@ -58,7 +59,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 ```powershell
 cargo test --manifest-path setup-tool/Cargo.toml
 cargo build --release --manifest-path setup-tool/Cargo.toml
-Copy-Item setup-tool\target\release\laptop-setup.exe release\LaptopSetup-v0.4.17-win-x64.exe -Force
+Copy-Item setup-tool\target\release\laptop-setup.exe release\LaptopSetup-v0.4.18-win-x64.exe -Force
 Copy-Item setup-tool\target\release\laptop-setup.exe release\laptop-setup.exe -Force
 ```
 

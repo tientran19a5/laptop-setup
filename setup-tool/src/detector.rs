@@ -26,6 +26,11 @@ pub enum DetectionStatus {
         step: String,
         percent: Option<u8>,
     },
+    QueuedUninstall,
+    Uninstalling {
+        step: String,
+        percent: Option<u8>,
+    },
     Failed(String),
 }
 
@@ -40,6 +45,8 @@ impl DetectionStatus {
             DetectionStatus::Checking
                 | DetectionStatus::Queued
                 | DetectionStatus::Installing { .. }
+                | DetectionStatus::QueuedUninstall
+                | DetectionStatus::Uninstalling { .. }
         )
     }
 }

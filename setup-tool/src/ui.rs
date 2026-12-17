@@ -107,6 +107,12 @@ enum IpcCommand {
         #[serde(default)]
         terminal_line_height: Option<String>,
     },
+    Uninstall {
+        app_id: String,
+    },
+    UninstallBatch {
+        app_ids: Vec<String>,
+    },
     SaveGitConfig {
         user_name: String,
         user_email: String,
@@ -245,6 +251,18 @@ struct AppItemState {
     custom_dir: String,
     user_customized_dir: bool,
     status: DetectionStatus,
+    last_error: Option<String>,
+}
+
+enum QueueJob {
+    Install {
+        app_id: String,
+        custom_dir: String,
+    },
+    Uninstall {
+        app_id: String,
+        install_dir_hint: Option<String>,
+    },
 }
 
 struct AppController {
@@ -253,8 +271,8 @@ struct AppController {
     base_dir: String,
     items: Vec<AppItemState>,
     hints: HintMap,
-    install_queue: VecDeque<(String, String)>,
-    active_install: Option<String>,
+    job_queue: VecDeque<QueueJob>,
+    active_job: Option<String>,
     self_update: SelfUpdateState,
     should_exit: bool,
     winget_checked: bool,
@@ -321,6 +339,7 @@ impl AppController {
                     custom_dir: dir,
                     user_customized_dir: false,
                     status: DetectionStatus::Checking,
+                    last_error: None,
                 }
             })
             .collect();
@@ -332,8 +351,8 @@ impl AppController {
             base_dir,
             items,
             hints: Arc::new(Mutex::new(HashMap::new())),
-            install_queue: VecDeque::new(),
-            active_install: None,
+            job_queue: VecDeque::new(),
+            active_job: None,
             self_update: SelfUpdateState::default(),
             should_exit: false,
             winget_checked: false,
@@ -498,11 +517,15 @@ impl AppController {
                     }
                 }
             }
-            DetectionStatus::NotInstalled
-                if !item.user_customized_dir && item.custom_dir != item.default_dir =>
-            {
-                item.custom_dir = item.default_dir.clone();
-                changed = true;
+            DetectionStatus::NotInstalled => {
+                if item.last_error.is_some() {
+                    item.last_error = None;
+                    changed = true;
+                }
+                if !item.user_customized_dir && item.custom_dir != item.default_dir {
+                    item.custom_dir = item.default_dir.clone();
+                    changed = true;
+                }
             }
             _ => {}
         }
@@ -521,12 +544,10 @@ impl AppController {
     fn trigger_scan_all(&mut self) {
         let mut targets = Vec::new();
         for item in &mut self.items {
-            if matches!(
-                item.status,
-                DetectionStatus::Queued | DetectionStatus::Installing { .. }
-            ) {
+            if item.status.is_busy() && !matches!(item.status, DetectionStatus::Checking) {
                 continue;
             }
+            item.last_error = None;
             item.status = DetectionStatus::Checking;
             targets.push((item.spec, item.custom_dir.clone()));
         }
@@ -558,49 +579,115 @@ impl AppController {
         if user_edited {
             item.user_customized_dir = true;
         }
+        item.last_error = None;
         item.custom_dir = custom_dir.clone();
         item.status = DetectionStatus::Queued;
-        self.install_queue.push_back((app_id.to_string(), custom_dir));
+        self.job_queue.push_back(QueueJob::Install {
+            app_id: app_id.to_string(),
+            custom_dir,
+        });
         self.sync_hints();
-        self.pump_install_queue();
+        self.pump_job_queue();
     }
 
-    fn pump_install_queue(&mut self) {
-        if self.active_install.is_some() {
+    fn enqueue_uninstall(&mut self, app_id: &str) -> bool {
+        let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) else {
+            return false;
+        };
+        if item.status.is_busy() || !item.status.is_installed() {
+            return false;
+        }
+        let install_dir_hint = match &item.status {
+            DetectionStatus::Installed { install_dir, .. } if !install_dir.trim().is_empty() => {
+                Some(install_dir.clone())
+            }
+            _ => {
+                let c = item.custom_dir.trim();
+                (!c.is_empty()).then(|| c.to_string())
+            }
+        };
+        item.last_error = None;
+        item.status = DetectionStatus::QueuedUninstall;
+        self.job_queue.push_back(QueueJob::Uninstall {
+            app_id: app_id.to_string(),
+            install_dir_hint,
+        });
+        self.pump_job_queue();
+        true
+    }
+
+    fn pump_job_queue(&mut self) {
+        if self.active_job.is_some() {
             return;
         }
-        while let Some((next_id, next_dir)) = self.install_queue.pop_front() {
-            if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == next_id) {
-                self.active_install = Some(next_id);
-                item.status = DetectionStatus::Installing {
-                    step: crate::tr!("Đang chuẩn bị trình cài đặt...", "Preparing the installer..."),
-                    percent: Some(1),
-                };
-                let git_cfg = if item.spec.id == "git" {
-                    validate_git_identity(&self.git_draft_name, &self.git_draft_email, false).ok()
-                } else {
-                    None
-                };
-                let terminal_dir_cfg =
-                    if matches!(item.spec.id, "terminal" | "powershell" | "starship") {
-                        Some((
-                            self.terminal_draft_dir.clone(),
-                            self.terminal_draft_font_size.clone(),
-                            self.terminal_draft_line_height.clone(),
-                        ))
-                    } else {
-                        None
-                    };
-                install_app_async(
-                    item.spec,
-                    next_dir,
-                    item.default_dir.clone(),
-                    item.user_customized_dir,
-                    git_cfg,
-                    terminal_dir_cfg,
-                    self.bus.clone(),
-                );
-                break;
+        while let Some(job) = self.job_queue.pop_front() {
+            match job {
+                QueueJob::Install {
+                    app_id: next_id,
+                    custom_dir: next_dir,
+                } => {
+                    if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == next_id) {
+                        self.active_job = Some(next_id);
+                        item.status = DetectionStatus::Installing {
+                            step: crate::tr!(
+                                "Đang chuẩn bị trình cài đặt...",
+                                "Preparing the installer..."
+                            ),
+                            percent: Some(1),
+                        };
+                        let git_cfg = if item.spec.id == "git" {
+                            validate_git_identity(
+                                &self.git_draft_name,
+                                &self.git_draft_email,
+                                false,
+                            )
+                            .ok()
+                        } else {
+                            None
+                        };
+                        let terminal_dir_cfg =
+                            if matches!(item.spec.id, "terminal" | "powershell" | "starship") {
+                                Some((
+                                    self.terminal_draft_dir.clone(),
+                                    self.terminal_draft_font_size.clone(),
+                                    self.terminal_draft_line_height.clone(),
+                                ))
+                            } else {
+                                None
+                            };
+                        install_app_async(
+                            item.spec,
+                            next_dir,
+                            item.default_dir.clone(),
+                            item.user_customized_dir,
+                            git_cfg,
+                            terminal_dir_cfg,
+                            self.bus.clone(),
+                        );
+                        break;
+                    }
+                }
+                QueueJob::Uninstall {
+                    app_id: next_id,
+                    install_dir_hint,
+                } => {
+                    if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == next_id) {
+                        self.active_job = Some(next_id);
+                        item.status = DetectionStatus::Uninstalling {
+                            step: crate::tr!(
+                                "Đang chuẩn bị trình gỡ cài đặt...",
+                                "Preparing the uninstaller..."
+                            ),
+                            percent: None,
+                        };
+                        crate::installer::uninstall_app_async(
+                            item.spec,
+                            install_dir_hint,
+                            self.bus.clone(),
+                        );
+                        break;
+                    }
+                }
             }
         }
     }
@@ -777,13 +864,46 @@ impl AppController {
                 }
                 WorkerEvent::InstallFinished { app_id, status } => {
                     if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) {
+                        item.last_error = None;
                         Self::apply_detection_status(item, status);
                         dirty = true;
                         hints_dirty = true;
                     }
-                    if self.active_install.as_deref() == Some(app_id.as_str()) {
-                        self.active_install = None;
-                        self.pump_install_queue();
+                    if self.active_job.as_deref() == Some(app_id.as_str()) {
+                        self.active_job = None;
+                        self.pump_job_queue();
+                    }
+                }
+                WorkerEvent::UninstallFinished {
+                    app_id,
+                    status,
+                    error,
+                } => {
+                    if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) {
+                        match error {
+                            Some(err) => {
+                                if status.is_installed() {
+                                    Self::apply_detection_status(item, status);
+                                    item.last_error = Some(err);
+                                } else {
+                                    item.last_error = None;
+                                    Self::apply_detection_status(item, DetectionStatus::Failed(err));
+                                }
+                            }
+                            None => {
+                                item.last_error = None;
+                                Self::apply_detection_status(item, status);
+                            }
+                        }
+                        if app_id == "git" && !item.status.is_installed() {
+                            self.git_live = GitIdentity::default();
+                        }
+                        dirty = true;
+                        hints_dirty = true;
+                    }
+                    if self.active_job.as_deref() == Some(app_id.as_str()) {
+                        self.active_job = None;
+                        self.pump_job_queue();
                     }
                 }
                 WorkerEvent::SelfUpdateAvailable { remote_version } => {
@@ -860,7 +980,7 @@ impl AppController {
                         Some(method.as_str()),
                         None,
                         None,
-                        None,
+                        item.last_error.as_deref(),
                     ),
                     DetectionStatus::NotInstalled => {
                         ("not_installed", None, None, None, None, None, None)
@@ -868,6 +988,18 @@ impl AppController {
                     DetectionStatus::Queued => ("queued", None, None, None, None, None, None),
                     DetectionStatus::Installing { step, percent } => (
                         "installing",
+                        None,
+                        None,
+                        None,
+                        Some(step.as_str()),
+                        *percent,
+                        None,
+                    ),
+                    DetectionStatus::QueuedUninstall => {
+                        ("queued_uninstall", None, None, None, None, None, None)
+                    }
+                    DetectionStatus::Uninstalling { step, percent } => (
+                        "uninstalling",
                         None,
                         None,
                         None,
@@ -1588,6 +1720,38 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                     .evaluate_script(&format!("window.__applyState({});", json));
                             }
                         }
+                        IpcCommand::Uninstall { app_id } => {
+                            if controller.enqueue_uninstall(&app_id) {
+                                let json = controller.to_json();
+                                let _ = webview
+                                    .evaluate_script(&format!("window.__applyState({});", json));
+                            }
+                        }
+                        IpcCommand::UninstallBatch { app_ids } => {
+                            let eligible_count = app_ids
+                                .iter()
+                                .filter(|id| {
+                                    controller.items.iter().any(|i| {
+                                        i.spec.id == id.as_str()
+                                            && !i.status.is_busy()
+                                            && i.status.is_installed()
+                                    })
+                                })
+                                .count();
+                            if eligible_count > 0 {
+                                controller.push_log(crate::tr!(
+                                    "▶ Đã thêm {} ứng dụng vào hàng đợi gỡ cài đặt tuần tự...",
+                                    "▶ Added {} apps to the sequential uninstall queue...",
+                                    eligible_count
+                                ));
+                                for app_id in app_ids {
+                                    controller.enqueue_uninstall(&app_id);
+                                }
+                                let json = controller.to_json();
+                                let _ = webview
+                                    .evaluate_script(&format!("window.__applyState({});", json));
+                            }
+                        }
                         IpcCommand::SetGitDraft {
                             user_name,
                             user_email,
@@ -1964,16 +2128,102 @@ mod tests {
         // Verify non-busy items can be queued when status is NotInstalled
         ctrl.items[0].status = DetectionStatus::NotInstalled;
         ctrl.items[1].status = DetectionStatus::NotInstalled;
-        ctrl.install_queue
-            .push_back(("anki".into(), r"C:\Installers\Anki".into()));
+        ctrl.job_queue.push_back(QueueJob::Install {
+            app_id: "anki".into(),
+            custom_dir: r"C:\Installers\Anki".into(),
+        });
         ctrl.items[1].status = DetectionStatus::Queued;
         let queued_json = ctrl.to_json();
         assert!(queued_json.contains("\"status_kind\":\"queued\""));
         let html = build_html("en", "dark");
         assert!(html.contains("search-input"));
         assert!(html.contains("install_batch"));
+        assert!(html.contains("uninstall_batch"));
         assert!(html.contains("id=\"app-logo\""));
         assert!(!html.contains("__LOGO_SYMBOL__"));
+    }
+
+    #[test]
+    fn test_single_and_batch_uninstall_queue_and_failure_preserves_installed_state() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus.clone(), "en", "dark", None);
+
+        // Mark vscode and steam as installed; git as not installed.
+        ctrl.items[0].status = DetectionStatus::Installed {
+            version: "1.96.2".to_string(),
+            install_dir: r"C:\Installers\Microsoft VS Code".to_string(),
+            exe_path: r"C:\Installers\Microsoft VS Code\Code.exe".to_string(),
+            method: "registry".to_string(),
+        };
+        let steam_idx = ctrl
+            .items
+            .iter()
+            .position(|i| i.spec.id == "steam")
+            .expect("steam in catalog");
+        ctrl.items[steam_idx].status = DetectionStatus::Installed {
+            version: "2.10".to_string(),
+            install_dir: r"C:\Installers\Steam".to_string(),
+            exe_path: r"C:\Installers\Steam\steam.exe".to_string(),
+            method: "registry".to_string(),
+        };
+        let git_idx = ctrl
+            .items
+            .iter()
+            .position(|i| i.spec.id == "git")
+            .expect("git in catalog");
+        ctrl.items[git_idx].status = DetectionStatus::NotInstalled;
+
+        // NotInstalled app cannot be enqueued for uninstall.
+        assert!(!ctrl.enqueue_uninstall("git"));
+
+        // Enqueue both installed apps: first becomes active Uninstalling, second QueuedUninstall.
+        assert!(ctrl.enqueue_uninstall("vscode"));
+        assert!(ctrl.enqueue_uninstall("steam"));
+        assert_eq!(ctrl.active_job.as_deref(), Some("vscode"));
+        assert!(matches!(
+            ctrl.items[0].status,
+            DetectionStatus::Uninstalling { .. }
+        ));
+        assert!(matches!(
+            ctrl.items[steam_idx].status,
+            DetectionStatus::QueuedUninstall
+        ));
+        let j1 = ctrl.to_json();
+        assert!(j1.contains("\"status_kind\":\"uninstalling\""));
+        assert!(j1.contains("\"status_kind\":\"queued_uninstall\""));
+
+        // Simulate failed uninstall on vscode while still installed -> keeps Installed + error_text.
+        bus.push(WorkerEvent::UninstallFinished {
+            app_id: "vscode".to_string(),
+            status: DetectionStatus::Installed {
+                version: "1.96.2".to_string(),
+                install_dir: r"C:\Installers\Microsoft VS Code".to_string(),
+                exe_path: r"C:\Installers\Microsoft VS Code\Code.exe".to_string(),
+                method: "registry".to_string(),
+            },
+            error: Some("UAC cancelled".to_string()),
+        });
+        assert!(ctrl.drain_worker_events());
+        assert!(ctrl.items[0].status.is_installed());
+        assert_eq!(ctrl.items[0].last_error.as_deref(), Some("UAC cancelled"));
+        // Queue automatically pumped to steam.
+        assert_eq!(ctrl.active_job.as_deref(), Some("steam"));
+        assert!(matches!(
+            ctrl.items[steam_idx].status,
+            DetectionStatus::Uninstalling { .. }
+        ));
+        let j2 = ctrl.to_json();
+        assert!(j2.contains("\"error_text\":\"UAC cancelled\""));
+
+        // Simulate successful uninstall on steam -> NotInstalled, active_job cleared.
+        bus.push(WorkerEvent::UninstallFinished {
+            app_id: "steam".to_string(),
+            status: DetectionStatus::NotInstalled,
+            error: None,
+        });
+        assert!(ctrl.drain_worker_events());
+        assert_eq!(ctrl.items[steam_idx].status, DetectionStatus::NotInstalled);
+        assert_eq!(ctrl.active_job, None);
     }
 
     #[test]
