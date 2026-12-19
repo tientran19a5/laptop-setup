@@ -2128,6 +2128,8 @@ mod tests {
         assert!(json.contains("\"app_id\":\"powershell\""));
         assert!(json.contains("\"app_id\":\"starship\""));
         assert!(json.contains("\"app_id\":\"steam\""));
+        assert!(json.contains("\"app_id\":\"antigravity\""));
+        assert!(json.contains("\"winget_id\":\"Google.AntigravityIDE\""));
         // Verify non-busy items can be queued when status is NotInstalled
         ctrl.items[0].status = DetectionStatus::NotInstalled;
         ctrl.items[1].status = DetectionStatus::NotInstalled;
