@@ -12,14 +12,13 @@ use std::process::Command;
 
 pub const PWSH_PROFILE_GUID: &str = "{574e775e-4f2a-5b96-ac1e-a2962a402336}";
 pub const TARGET_COLOR_SCHEME: &str = "VSCode Dark Modern";
-pub const TARGET_FONT_FACE: &str = "ComicShannsMono Nerd Font";
+pub const TARGET_FONT_FACE: &str = "JetBrains Mono";
 pub const DEFAULT_DEV_DIR: &str = r"%USERPROFILE%\dev";
 pub const DEFAULT_FONT_SIZE: u16 = 12;
 pub const DEFAULT_LINE_HEIGHT: &str = "1.25";
 
-const NERD_FONT_URLS: &[&str] = &[
-    "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/ComicShannsMono.zip",
-    "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/ComicShannsMono.zip",
+const JETBRAINS_MONO_FONT_URLS: &[&str] = &[
+    "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -171,13 +170,13 @@ fn user_fonts_dir() -> PathBuf {
         .join("Fonts")
 }
 
-pub fn has_comic_shanns_font() -> bool {
+pub fn has_jetbrains_mono_font() -> bool {
     let dirs = [user_fonts_dir(), PathBuf::from(r"C:\Windows\Fonts")];
     for dir in dirs {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if name.starts_with("comicshannsmononerdfont")
+                if name.starts_with("jetbrainsmono-")
                     && (name.ends_with(".otf") || name.ends_with(".ttf"))
                 {
                     return true;
@@ -419,7 +418,7 @@ fn inspect_wt_settings(settings_path: &Path) -> (bool, Option<String>, Option<u1
 }
 
 pub fn detect_terminal_setup(fallback_dir: Option<&str>) -> TerminalSetupStatus {
-    let font_installed = has_comic_shanns_font();
+    let font_installed = has_jetbrains_mono_font();
     let starship_profile_configured = check_pwsh_profile_has_starship(&resolve_pwsh_profile_path());
     let (wt_profile_configured, wt_start, live_size, live_lh) =
         inspect_wt_settings(&resolve_wt_settings_path());
@@ -662,41 +661,36 @@ fn is_valid_zip_file(path: &Path) -> bool {
 }
 
 fn format_font_registry_title(file_stem: &str) -> String {
-    let mut out = String::with_capacity(file_stem.len() + 20);
-    let chars: Vec<char> = file_stem.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
-        if c == '-' || c == '_' {
-            out.push(' ');
-            continue;
-        }
-        if i > 0 && c.is_uppercase() && chars[i - 1].is_lowercase() {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    format!("{} (TrueType)", out.trim())
+    let style = file_stem
+        .strip_prefix("JetBrainsMono-")
+        .unwrap_or(file_stem);
+    let style = style
+        .strip_suffix("Italic")
+        .map(|base| format!("{} Italic", base))
+        .unwrap_or_else(|| style.to_string());
+    format!("JetBrains Mono {} (TrueType)", style)
 }
 
-pub fn ensure_comic_shanns_font_installed(bus: &EventBus) -> Result<bool, String> {
-    if has_comic_shanns_font() {
+pub fn ensure_jetbrains_mono_font_installed(bus: &EventBus) -> Result<bool, String> {
+    if has_jetbrains_mono_font() {
         return Ok(false);
     }
 
     bus.push(WorkerEvent::Log(crate::tr!(
-        "▶ Đang tải font ComicShannsMono Nerd Font...",
-        "▶ Downloading ComicShannsMono Nerd Font..."
+        "▶ Đang tải font JetBrains Mono...",
+        "▶ Downloading JetBrains Mono..."
     )));
 
     let stage = std::env::temp_dir().join(format!("laptop-setup-font-{}", std::process::id()));
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
-    let zip_path = stage.join("ComicShannsMono.zip");
+    let zip_path = stage.join("JetBrainsMono-2.304.zip");
     let extract_dir = stage.join("extracted");
     fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
 
     let mut downloaded = false;
     let zip_str = zip_path.to_string_lossy().to_string();
-    for url in NERD_FONT_URLS {
+    for url in JETBRAINS_MONO_FONT_URLS {
         let _ = fs::remove_file(&zip_path);
         let ok = Command::new("curl.exe")
             .args([
@@ -728,8 +722,8 @@ pub fn ensure_comic_shanns_font_installed(bus: &EventBus) -> Result<bool, String
     if !downloaded {
         let _ = fs::remove_dir_all(&stage);
         return Err(crate::tr!(
-            "Không tải được gói ComicShannsMono Nerd Font (kiểm tra kết nối mạng).",
-            "Could not download ComicShannsMono Nerd Font (check network connection)."
+            "Không tải được font JetBrains Mono (kiểm tra kết nối mạng).",
+            "Could not download JetBrains Mono (check network connection)."
         ));
     }
 
@@ -748,8 +742,8 @@ pub fn ensure_comic_shanns_font_installed(bus: &EventBus) -> Result<bool, String
     if !extract_ok {
         let _ = fs::remove_dir_all(&stage);
         return Err(crate::tr!(
-            "Không giải nén được tệp ComicShannsMono.zip.",
-            "Failed to extract ComicShannsMono.zip."
+            "Không giải nén được tệp JetBrainsMono-2.304.zip.",
+            "Failed to extract JetBrainsMono-2.304.zip."
         ));
     }
 
@@ -757,17 +751,20 @@ pub fn ensure_comic_shanns_font_installed(bus: &EventBus) -> Result<bool, String
     fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
 
     let mut installed_count = 0usize;
-    if let Ok(entries) = fs::read_dir(&extract_dir) {
+    let mut dirs = vec![extract_dir.clone()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_file() {
+            if path.is_dir() {
+                dirs.push(path);
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
             let lower = name.to_ascii_lowercase();
-            if !lower.starts_with("comicshannsmononerdfont")
-                || (!lower.ends_with(".otf") && !lower.ends_with(".ttf"))
-            {
+            if !lower.starts_with("jetbrainsmono-") || !lower.ends_with(".ttf") {
                 continue;
             }
             let target_file = dest_dir.join(&name);
@@ -786,15 +783,15 @@ pub fn ensure_comic_shanns_font_installed(bus: &EventBus) -> Result<bool, String
     let _ = fs::remove_dir_all(&stage);
     if installed_count == 0 {
         return Err(crate::tr!(
-            "Không tìm thấy tệp font hợp lệ trong gói ComicShannsMono.zip.",
-            "No valid font files found inside ComicShannsMono.zip."
+            "Không tìm thấy tệp JetBrains Mono hợp lệ trong gói JetBrainsMono-2.304.zip.",
+            "No valid JetBrains Mono files found inside JetBrainsMono-2.304.zip."
         ));
     }
 
     broadcast_font_change();
     bus.push(WorkerEvent::Log(crate::tr!(
-        "✔ Đã cài đặt {} tệp ComicShannsMono Nerd Font.",
-        "✔ Installed {} ComicShannsMono Nerd Font files.",
+        "✔ Đã cài đặt {} tệp font JetBrains Mono.",
+        "✔ Installed {} JetBrains Mono font files.",
         installed_count
     )));
     Ok(true)
@@ -817,7 +814,7 @@ pub fn apply_terminal_dev_setup(
         )
     })?;
 
-    let font_err = ensure_comic_shanns_font_installed(bus).err();
+    let font_err = ensure_jetbrains_mono_font_installed(bus).err();
 
     let profile_path = resolve_pwsh_profile_path();
     let profile_changed = ensure_pwsh_starship_profile(&profile_path)?;
@@ -855,8 +852,8 @@ pub fn apply_terminal_dev_setup(
     })?;
 
     bus.push(WorkerEvent::Log(crate::tr!(
-        "✔ Đã cấu hình Windows Terminal (PowerShell 7, VSCode Dark Modern, ComicShannsMono {}pt / {}, thư mục {}).",
-        "✔ Configured Windows Terminal (PowerShell 7, VSCode Dark Modern, ComicShannsMono {}pt / {}, folder {}).",
+        "✔ Đã cấu hình Windows Terminal (PowerShell 7, VSCode Dark Modern, JetBrains Mono {}pt / {}, thư mục {}).",
+        "✔ Configured Windows Terminal (PowerShell 7, VSCode Dark Modern, JetBrains Mono {}pt / {}, folder {}).",
         font_size,
         line_height,
         display_dir
