@@ -220,6 +220,23 @@
       </div>
     </div>
 
+    <div class="modal" id="node-version-modal" role="dialog" aria-modal="true" aria-labelledby="node-version-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="node-version-title" data-i18n="nodeVersionTitle"></h2>
+          <button id="btn-node-version-close" class="btn btn-ghost" type="button" data-i18n="close"></button>
+        </div>
+        <p class="confirm-desc" data-i18n="nodeVersionDesc"></p>
+        <label class="drawer-dir-label" for="node-version-input" data-i18n="nodeVersionLabel"></label>
+        <input id="node-version-input" class="text-input node-version-input" type="text" value="26" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-ph="nodeVersionPlaceholder" />
+        <p class="node-version-help" data-i18n="nodeVersionHelp"></p>
+        <div class="modal-foot">
+          <button id="btn-node-version-cancel" class="btn btn-outline" type="button" data-i18n="confirmCancel"></button>
+          <button id="btn-node-version-install" class="btn btn-primary" type="button" data-i18n="install"></button>
+        </div>
+      </div>
+    </div>
+
     <div class="toolbar">
       <div class="toolbar-left">
         <div class="view-tabs" role="tablist">
@@ -335,6 +352,11 @@
       rootDir: 'Đổi thư mục...',
       rootDirTitle: 'Đặt chung thư mục cha cho toàn bộ ứng dụng (ví dụ C:\\Installers)',
       batch: 'Cài đã chọn ({n})',
+      nodeVersionTitle: 'Chọn phiên bản Node.js',
+      nodeVersionDesc: 'fnm sẽ cài phiên bản này để nó xuất hiện trong fnm list.',
+      nodeVersionLabel: 'Phiên bản',
+      nodeVersionPlaceholder: 'Ví dụ: 26',
+      nodeVersionHelp: 'Nhập số phiên bản chính như 26, phiên bản đầy đủ như v26.15.1 hoặc nhánh LTS như lts/iron.',
       thApp: 'Ứng dụng', thInfo: 'Phiên bản', thStatus: 'Trạng thái', thActions: 'Thao tác',
       chkAllTitle: 'Chọn / bỏ chọn tất cả đang hiển thị',
       logStarting: '▶ Đang khởi động...',
@@ -453,6 +475,11 @@
       rootDir: 'Change...',
       rootDirTitle: 'Set one parent folder for every app (for example C:\\Installers)',
       batch: 'Install selected ({n})',
+      nodeVersionTitle: 'Choose a Node.js version',
+      nodeVersionDesc: 'fnm will install this version so it appears in fnm list.',
+      nodeVersionLabel: 'Version',
+      nodeVersionPlaceholder: 'For example: 26',
+      nodeVersionHelp: 'Enter a major such as 26, a full version such as v26.15.1, or an LTS line such as lts/iron.',
       thApp: 'App', thInfo: 'Version', thStatus: 'Status', thActions: 'Actions',
       chkAllTitle: 'Select / clear all visible apps',
       logStarting: '▶ Starting...',
@@ -819,7 +846,7 @@
       const payload = { cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) };
       if (id === 'git') Object.assign(payload, gatherGitFields());
       if (id === 'terminal' || id === 'powershell' || id === 'starship') Object.assign(payload, gatherTerminalFields());
-      send(payload);
+      requestAppInstall(payload);
     });
     document.getElementById('uninstall-' + id).addEventListener('click', () => {
       openUninstallModal([id]);
@@ -966,6 +993,61 @@
   function closeUninstallModal() {
     pendingUninstallIds = [];
     document.getElementById('uninstall-modal').classList.remove('open');
+  }
+
+  let pendingNodeInstallAction = null;
+  let nodeVersionDraft = '26';
+
+  function closeNodeVersionModal() {
+    pendingNodeInstallAction = null;
+    document.getElementById('node-version-modal').classList.remove('open');
+  }
+
+  function openNodeVersionModal(onConfirm) {
+    pendingNodeInstallAction = onConfirm;
+    const input = document.getElementById('node-version-input');
+    input.value = nodeVersionDraft;
+    document.getElementById('node-version-modal').classList.add('open');
+    input.focus();
+    input.select();
+  }
+
+  function requestAppInstall(payload) {
+    if (payload.app_id !== 'nodejs') {
+      send(payload);
+      return;
+    }
+    openNodeVersionModal((version) => {
+      payload.node_version = version;
+      send(payload);
+    });
+  }
+
+  function requestBatchInstall(payload) {
+    const nodeTarget = payload.targets.find((target) => target.app_id === 'nodejs');
+    if (!nodeTarget) {
+      send(payload);
+      return;
+    }
+
+    const fnmIndex = payload.targets.findIndex((target) => target.app_id === 'fnm');
+    if (fnmIndex > 0) payload.targets.unshift(payload.targets.splice(fnmIndex, 1)[0]);
+    openNodeVersionModal((version) => {
+      nodeTarget.node_version = version;
+      send(payload);
+    });
+  }
+
+  function confirmNodeVersionInstall() {
+    const version = document.getElementById('node-version-input').value.trim();
+    if (!version) {
+      document.getElementById('node-version-input').focus();
+      return;
+    }
+    nodeVersionDraft = version;
+    const action = pendingNodeInstallAction;
+    closeNodeVersionModal();
+    if (action) action(version);
   }
 
   function openUninstallModal(appIds) {
@@ -1717,7 +1799,7 @@
             const payload = { cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) };
             if (id === 'git') Object.assign(payload, gatherGitFields());
             if (id === 'terminal' || id === 'powershell' || id === 'starship') Object.assign(payload, gatherTerminalFields());
-            send(payload);
+            requestAppInstall(payload);
           };
           quickWrap.appendChild(btn);
         }
@@ -1821,10 +1903,22 @@
     renderAll();
   });
 
+  const nodeVersionModal = document.getElementById('node-version-modal');
+  document.getElementById('btn-node-version-close').addEventListener('click', closeNodeVersionModal);
+  document.getElementById('btn-node-version-cancel').addEventListener('click', closeNodeVersionModal);
+  document.getElementById('btn-node-version-install').addEventListener('click', confirmNodeVersionInstall);
+  document.getElementById('node-version-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') confirmNodeVersionInstall();
+  });
+  nodeVersionModal.addEventListener('click', (e) => {
+    if (e.target === nodeVersionModal) closeNodeVersionModal();
+  });
+
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       setSettingsOpen(false);
       closeUninstallModal();
+      closeNodeVersionModal();
     }
   });
 
@@ -1855,7 +1949,9 @@
         targets.push({ app_id: a.app_id, custom_dir: dirEl ? dirEl.value : (a.custom_dir || ''), user_edited: userEditedInputs.has(a.app_id) });
       }
     }
-    if (targets.length > 0) send({ cmd: 'install_batch', targets, ...gatherGitFields(), ...gatherTerminalFields() });
+    if (targets.length > 0) {
+      requestBatchInstall({ cmd: 'install_batch', targets, ...gatherGitFields(), ...gatherTerminalFields() });
+    }
   });
 
   document.getElementById('chk-all').addEventListener('change', (e) => {

@@ -61,6 +61,8 @@ struct BatchInstallTarget {
     app_id: String,
     custom_dir: String,
     #[serde(default)]
+    node_version: Option<String>,
+    #[serde(default)]
     user_edited: bool,
 }
 
@@ -81,6 +83,8 @@ enum IpcCommand {
     Install {
         app_id: String,
         custom_dir: String,
+        #[serde(default)]
+        node_version: Option<String>,
         #[serde(default)]
         user_edited: bool,
         #[serde(default)]
@@ -258,6 +262,7 @@ enum QueueJob {
     Install {
         app_id: String,
         custom_dir: String,
+        node_version: Option<String>,
     },
     Uninstall {
         app_id: String,
@@ -569,7 +574,13 @@ impl AppController {
         perform_self_update_async(self.bus.clone());
     }
 
-    fn enqueue_install(&mut self, app_id: &str, custom_dir: String, user_edited: bool) {
+    fn enqueue_install(
+        &mut self,
+        app_id: &str,
+        custom_dir: String,
+        node_version: Option<String>,
+        user_edited: bool,
+    ) {
         let Some(item) = self.items.iter_mut().find(|i| i.spec.id == app_id) else {
             return;
         };
@@ -585,6 +596,7 @@ impl AppController {
         self.job_queue.push_back(QueueJob::Install {
             app_id: app_id.to_string(),
             custom_dir,
+            node_version,
         });
         self.sync_hints();
         self.pump_job_queue();
@@ -625,6 +637,7 @@ impl AppController {
                 QueueJob::Install {
                     app_id: next_id,
                     custom_dir: next_dir,
+                    node_version,
                 } => {
                     if let Some(item) = self.items.iter_mut().find(|i| i.spec.id == next_id) {
                         self.active_job = Some(next_id);
@@ -662,6 +675,7 @@ impl AppController {
                             item.user_customized_dir,
                             git_cfg,
                             terminal_dir_cfg,
+                            node_version,
                             self.bus.clone(),
                         );
                         break;
@@ -1027,6 +1041,7 @@ impl AppController {
                 is_msix: matches!(item.spec.installer_kind, InstallerKind::Msix),
                 custom_dir_supported: !matches!(item.spec.installer_kind, InstallerKind::Msix)
                     && !matches!(item.spec.installer_kind, InstallerKind::WingetOnly)
+                    && !matches!(item.spec.installer_kind, InstallerKind::FnmNode)
                     && !matches!(item.spec.installer_kind, InstallerKind::CustomExe { .. })
                     && !matches!(
                         item.spec.installer_kind,
@@ -1606,6 +1621,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                         IpcCommand::Install {
                             app_id,
                             custom_dir,
+                            node_version,
                             user_edited,
                             git_user_name,
                             git_user_email,
@@ -1650,7 +1666,12 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                 }
                             }
                             if allow_install {
-                                controller.enqueue_install(&app_id, custom_dir, user_edited);
+                                controller.enqueue_install(
+                                    &app_id,
+                                    custom_dir,
+                                    node_version,
+                                    user_edited,
+                                );
                             }
                             let json = controller.to_json();
                             let _ =
@@ -1715,6 +1736,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                     controller.enqueue_install(
                                         &t.app_id,
                                         t.custom_dir,
+                                        t.node_version,
                                         t.user_edited,
                                     );
                                 }
@@ -2139,6 +2161,7 @@ mod tests {
         ctrl.job_queue.push_back(QueueJob::Install {
             app_id: "anki".into(),
             custom_dir: r"C:\Installers\Anki".into(),
+            node_version: None,
         });
         ctrl.items[1].status = DetectionStatus::Queued;
         let queued_json = ctrl.to_json();

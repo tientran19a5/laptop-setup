@@ -383,7 +383,7 @@ fn detect_layer2_dirs(spec: &AppSpec, custom_dir_hint: Option<&str>) -> Option<D
     // on disk after removal, so an auto-filled folder hint must never count as proof of installation.
     let hint_allowed = !matches!(
         spec.installer_kind,
-        InstallerKind::Msix | InstallerKind::WingetOnly
+        InstallerKind::Msix | InstallerKind::WingetOnly | InstallerKind::FnmNode
     );
     if let Some(hint) = custom_dir_hint.filter(|_| hint_allowed) {
         let trimmed = hint.trim().trim_matches('"');
@@ -421,6 +421,81 @@ pub(crate) fn is_fnm_managed_node_path(path: &Path) -> bool {
     normalized.contains("\\fnm_multishells\\")
         || normalized.contains("\\fnm\\node-versions\\")
         || normalized.contains("\\fnm\\aliases\\default\\")
+}
+
+fn fnm_root_dir() -> Option<PathBuf> {
+    std::env::var_os("FNM_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("APPDATA")
+                .filter(|value| !value.is_empty())
+                .map(|appdata| PathBuf::from(appdata).join("fnm"))
+        })
+}
+
+fn installed_fnm_node_status(spec: &AppSpec, dir: &Path) -> Option<DetectionStatus> {
+    let (version, install_dir, exe_path) = verify_install_dir(dir, spec)?;
+    Some(DetectionStatus::Installed {
+        version,
+        install_dir,
+        exe_path,
+        method: "fnm".into(),
+    })
+}
+
+fn detect_fnm_node_with_root(
+    spec: &AppSpec,
+    path_dirs: &[PathBuf],
+    fnm_root: Option<&Path>,
+) -> Option<DetectionStatus> {
+    let fnm_path_dirs: Vec<PathBuf> = path_dirs
+        .iter()
+        .filter(|dir| is_fnm_managed_node_path(dir))
+        .cloned()
+        .collect();
+    if let Some(DetectionStatus::Installed {
+        version,
+        install_dir,
+        exe_path,
+        ..
+    }) = detect_layer3_path(spec, &fnm_path_dirs)
+    {
+        return Some(DetectionStatus::Installed {
+            version,
+            install_dir,
+            exe_path,
+            method: "fnm".into(),
+        });
+    }
+
+    let root = fnm_root?;
+    if let Some(status) = installed_fnm_node_status(spec, &root.join("aliases").join("default")) {
+        return Some(status);
+    }
+
+    let versions_dir = root.join("node-versions");
+    let mut install_dirs: Vec<(PathBuf, Option<std::time::SystemTime>)> = fs::read_dir(versions_dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let version_dir = entry.path();
+            if !version_dir.is_dir() {
+                return None;
+            }
+            let install_dir = version_dir.join("installation");
+            let modified = entry.metadata().ok().and_then(|meta| meta.modified().ok());
+            Some((install_dir, modified))
+        })
+        .collect();
+    install_dirs.sort_by(|a, b| b.1.cmp(&a.1));
+    install_dirs
+        .into_iter()
+        .find_map(|(dir, _)| installed_fnm_node_status(spec, &dir))
+}
+
+fn detect_fnm_node(spec: &AppSpec, path_dirs: &[PathBuf]) -> Option<DetectionStatus> {
+    detect_fnm_node_with_root(spec, path_dirs, fnm_root_dir().as_deref())
 }
 
 pub(crate) fn is_corepack_pnpm_shim(path: &Path) -> bool {
@@ -500,6 +575,9 @@ pub fn detect_app_with_ctx(
     custom_dir_hint: Option<&str>,
     ctx: &ScanContext,
 ) -> DetectionStatus {
+    if matches!(spec.installer_kind, InstallerKind::FnmNode) {
+        return detect_fnm_node(spec, &ctx.path_dirs).unwrap_or(DetectionStatus::NotInstalled);
+    }
     detect_layer1a_exact_keys(spec)
         .or_else(|| detect_layer1b_entries(spec, &ctx.uninstall_entries))
         .or_else(|| detect_layer1c_appx(spec, &ctx.appx_packages))
@@ -509,6 +587,10 @@ pub fn detect_app_with_ctx(
 }
 
 pub fn detect_app(spec: &AppSpec, custom_dir_hint: Option<&str>) -> DetectionStatus {
+    if matches!(spec.installer_kind, InstallerKind::FnmNode) {
+        let path_dirs = collect_fresh_path_dirs();
+        return detect_fnm_node(spec, &path_dirs).unwrap_or(DetectionStatus::NotInstalled);
+    }
     detect_layer1a_exact_keys(spec)
         .or_else(|| detect_layer2_dirs(spec, custom_dir_hint))
         .or_else(|| {
@@ -739,16 +821,47 @@ mod tests {
             .iter()
             .find(|spec| spec.id == "nodejs")
             .expect("Node.js App must exist in the catalog");
-        let detected = detect_layer3_path(spec, &[tmp.clone()]);
+        let detected = detect_fnm_node_with_root(spec, &[tmp.clone()], None);
         assert!(is_fnm_managed_node_path(&tmp));
         assert!(is_fnm_managed_node_path(Path::new(
             r"C:\Users\test\AppData\Roaming\fnm\aliases\default\node.exe"
         )));
         assert!(matches!(
             detected,
-            Some(DetectionStatus::Installed { method, .. }) if method == "path"
+            Some(DetectionStatus::Installed { method, .. }) if method == "fnm"
         ));
         let _ = fs::remove_dir_all(tmp.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn test_fnm_node_detection_ignores_system_node_and_finds_installed_version() {
+        let tmp = std::env::temp_dir().join(format!(
+            "laptop-setup-fnm-root-detect-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let system_dir = tmp.join("system-node");
+        let fnm_root = tmp.join("fnm");
+        let fnm_install = fnm_root
+            .join("node-versions")
+            .join("v26.15.1")
+            .join("installation");
+        fs::create_dir_all(&system_dir).unwrap();
+        fs::create_dir_all(&fnm_install).unwrap();
+        fs::write(system_dir.join("node.exe"), b"MZ").unwrap();
+        fs::write(fnm_install.join("node.exe"), b"MZ").unwrap();
+
+        let spec = crate::catalog::APPS
+            .iter()
+            .find(|spec| spec.id == "nodejs")
+            .expect("Node.js App must exist in the catalog");
+        assert!(detect_fnm_node_with_root(spec, &[system_dir], None).is_none());
+        assert!(matches!(
+            detect_fnm_node_with_root(spec, &[], Some(&fnm_root)),
+            Some(DetectionStatus::Installed { install_dir, method, .. })
+                if install_dir.ends_with(r"v26.15.1\installation") && method == "fnm"
+        ));
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

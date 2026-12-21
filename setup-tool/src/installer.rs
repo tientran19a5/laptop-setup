@@ -802,6 +802,127 @@ fn finalize_terminal_post_install(
     }
 }
 
+fn normalize_fnm_node_version(raw_version: Option<&str>) -> Result<String, String> {
+    let version = raw_version.unwrap_or("26").trim();
+    if version.is_empty()
+        || version.starts_with('-')
+        || !version
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '/' | '_'))
+    {
+        return Err(crate::tr!(
+            "Phiên bản Node.js không hợp lệ. Hãy nhập ví dụ 26 hoặc v26.15.1.",
+            "Invalid Node.js version. Enter a value such as 26 or v26.15.1."
+        ));
+    }
+    Ok(version.to_string())
+}
+
+fn fnm_install_args(version: &str) -> [String; 3] {
+    ["install".into(), "--use".into(), version.to_string()]
+}
+
+fn install_node_with_fnm(spec: &'static AppSpec, raw_version: Option<&str>, bus: &EventBus) {
+    let version = match normalize_fnm_node_version(raw_version) {
+        Ok(version) => version,
+        Err(error) => {
+            bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
+            bus.push(WorkerEvent::InstallFinished {
+                app_id: spec.id.to_string(),
+                status: DetectionStatus::Failed(error),
+            });
+            return;
+        }
+    };
+    let Some(fnm_exe) = fnm_executable_path() else {
+        let error = crate::tr!(
+            "Cần cài fnm trước khi cài Node.js. Hãy cài fnm trong danh sách rồi thử lại.",
+            "fnm is required to install Node.js. Install fnm from the app list, then try again."
+        );
+        bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
+        bus.push(WorkerEvent::InstallFinished {
+            app_id: spec.id.to_string(),
+            status: DetectionStatus::Failed(error),
+        });
+        return;
+    };
+
+    bus.push(WorkerEvent::StatusUpdated {
+        app_id: spec.id.to_string(),
+        status: DetectionStatus::Installing {
+            step: crate::tr!(
+                "Đang cài Node.js {} bằng fnm...",
+                "Installing Node.js {} through fnm...",
+                version
+            ),
+            percent: Some(2),
+        },
+    });
+    bus.push(WorkerEvent::Log(crate::tr!(
+        "▶ Đang chạy fnm install --use {}...",
+        "▶ Running fnm install --use {}...",
+        version
+    )));
+
+    let output = match Command::new(&fnm_exe)
+        .args(fnm_install_args(&version))
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) => {
+            let error = crate::tr!(
+                "Không chạy được fnm: {}",
+                "Could not run fnm: {}",
+                error
+            );
+            bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
+            bus.push(WorkerEvent::InstallFinished {
+                app_id: spec.id.to_string(),
+                status: DetectionStatus::Failed(error),
+            });
+            return;
+        }
+    };
+
+    if !output.status.success() {
+        let error = command_error("fnm install", output);
+        bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
+        bus.push(WorkerEvent::InstallFinished {
+            app_id: spec.id.to_string(),
+            status: DetectionStatus::Failed(error),
+        });
+        return;
+    }
+
+    let verified = detect_app(spec, None);
+    if verified.is_installed() {
+        let version = match &verified {
+            DetectionStatus::Installed { version, .. } => version.as_str(),
+            _ => "unknown",
+        };
+        bus.push(WorkerEvent::Log(crate::tr!(
+            "✔ Node.js v{} đã được cài và đăng ký trong fnm.",
+            "✔ Node.js v{} was installed and registered with fnm.",
+            version
+        )));
+        bus.push(WorkerEvent::InstallFinished {
+            app_id: spec.id.to_string(),
+            status: verified,
+        });
+    } else {
+        let error = crate::tr!(
+            "fnm cài xong nhưng chưa tìm thấy phiên bản Node.js trong thư mục quản lý của fnm.",
+            "fnm finished, but no Node.js version was found in fnm's managed versions."
+        );
+        bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
+        bus.push(WorkerEvent::InstallFinished {
+            app_id: spec.id.to_string(),
+            status: DetectionStatus::Failed(error),
+        });
+    }
+}
+
 pub fn install_app_async(
     spec: &'static AppSpec,
     custom_dir_raw: String,
@@ -809,10 +930,16 @@ pub fn install_app_async(
     user_customized_dir: bool,
     git_cfg: Option<(Option<String>, Option<String>)>,
     terminal_dir_cfg: Option<(String, String, String)>,
+    node_version: Option<String>,
     bus: EventBus,
 ) {
     spawn_os_worker(move || {
         let _busy = BusyGuard::new();
+        if matches!(spec.installer_kind, InstallerKind::FnmNode) {
+            install_node_with_fnm(spec, node_version.as_deref(), &bus);
+            return;
+        }
+
         let (effective_dir_raw, was_reset) = resolve_effective_install_dir(
             spec,
             &custom_dir_raw,
@@ -850,6 +977,7 @@ pub fn install_app_async(
 
         let supports_custom_dir = match spec.installer_kind {
             InstallerKind::Msix => false,
+            InstallerKind::FnmNode => false,
             InstallerKind::WixMsi { location_prop } => !location_prop.trim().is_empty(),
             InstallerKind::CustomExe { .. } | InstallerKind::WingetOnly => false,
             _ => true,
@@ -917,6 +1045,7 @@ pub fn install_app_async(
                     }
                 }
                 InstallerKind::Msix => {}
+                InstallerKind::FnmNode => {}
                 InstallerKind::WingetOnly => {}
                 InstallerKind::CustomExe { winget_override, .. } => {
                     if let Some(override_args) = winget_override {
@@ -1128,6 +1257,7 @@ pub fn install_app_async(
                     .creation_flags(CREATE_NO_WINDOW)
                     .output()
             }
+            InstallerKind::FnmNode => return,
             InstallerKind::CustomExe { direct_args, .. } => Command::new(&temp_path)
                 .args(direct_args)
                 .creation_flags(CREATE_NO_WINDOW)
@@ -1598,8 +1728,8 @@ fn command_error(tool: &str, output: std::process::Output) -> String {
     }
 }
 
-fn uninstall_fnm_node_version(version: &str) -> Result<(), String> {
-    let fnm_exe = APPS
+fn fnm_executable_path() -> Option<PathBuf> {
+    APPS
         .iter()
         .find(|spec| spec.id == "fnm")
         .and_then(|spec| match detect_app(spec, None) {
@@ -1608,7 +1738,10 @@ fn uninstall_fnm_node_version(version: &str) -> Result<(), String> {
             }
             _ => None,
         })
-        .unwrap_or_else(|| PathBuf::from("fnm.exe"));
+}
+
+fn uninstall_fnm_node_version(version: &str) -> Result<(), String> {
+    let fnm_exe = fnm_executable_path().unwrap_or_else(|| PathBuf::from("fnm.exe"));
     let output = Command::new(fnm_exe)
         .args(["uninstall", version])
         .creation_flags(CREATE_NO_WINDOW)
@@ -1768,7 +1901,7 @@ pub fn uninstall_app_async(
                 !s.is_empty()
                     && !matches!(
                         spec.installer_kind,
-                        InstallerKind::Msix | InstallerKind::WingetOnly
+                        InstallerKind::Msix | InstallerKind::WingetOnly | InstallerKind::FnmNode
                     )
             });
 
@@ -1792,7 +1925,7 @@ pub fn uninstall_app_async(
             return;
         }
 
-        if spec.id == "nodejs" {
+        if matches!(spec.installer_kind, InstallerKind::FnmNode) {
             if let DetectionStatus::Installed {
                 version, exe_path, ..
             } = &current
@@ -2517,6 +2650,22 @@ fn clean_progress_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_fnm_node_version_and_install_args() {
+        assert_eq!(normalize_fnm_node_version(None).unwrap(), "26");
+        assert_eq!(
+            normalize_fnm_node_version(Some(" v26.15.1 ")).unwrap(),
+            "v26.15.1"
+        );
+        assert_eq!(normalize_fnm_node_version(Some("lts/iron")).unwrap(), "lts/iron");
+        assert!(normalize_fnm_node_version(Some("--help")).is_err());
+        assert!(normalize_fnm_node_version(Some("26; whoami")).is_err());
+        assert_eq!(
+            fnm_install_args("26"),
+            ["install".to_string(), "--use".to_string(), "26".to_string()]
+        );
+    }
 
     #[test]
     fn test_uninstall_async_is_noop_in_tests() {
