@@ -36,6 +36,9 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 | **Steam** | `Valve.Steam` | NSIS (`.exe`) | Custom `/S /D=<dir>`, official Steam CDN multi-mirror fallback |
 | **Google Chrome** | `Google.Chrome` | WiX (`.msi`) | Official Google 64-bit Enterprise MSI silent fallback |
 | **Antigravity App** | `Google.Antigravity` | NSIS (`.exe`) | Custom `/S /D=<dir>`, official Google x64 fallback |
+| **Discord** | `Discord.Discord` | Vendor EXE | User-level install, official latest installer fallback |
+| **Docker Desktop** | `Docker.DockerDesktop` | Vendor EXE | Quiet per-user install, official Docker installer fallback |
+| **Embarcadero Dev-C++** | `Embarcadero.Dev-C++` | NSIS (`.exe`) | Custom `/S /D=<dir>`, latest GitHub release fallback |
 
 ## CLI Usage
 

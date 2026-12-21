@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Embarcadero Dev-C++">
+  <defs>
+    <linearGradient id="devcpp-bg" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#ff6868"/>
+      <stop offset="1" stop-color="#c40018"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="31" fill="url(#devcpp-bg)"/>
+  <text x="32" y="29" text-anchor="middle" fill="#fff" font-family="Arial,sans-serif" font-size="19" font-weight="800" letter-spacing="-1">DEV</text>
+  <text x="32" y="47" text-anchor="middle" fill="#fff" font-family="Arial,sans-serif" font-size="15" font-weight="800" letter-spacing="1">++</text>
+</svg>
