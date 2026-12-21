@@ -189,8 +189,6 @@ struct AppCardPayload<'a> {
     custom_dir: &'a str,
     is_msix: bool,
     custom_dir_supported: bool,
-    installable: bool,
-    uninstallable: bool,
     pinned: bool,
     status_kind: &'a str,
     version: Option<&'a str>,
@@ -1041,18 +1039,9 @@ impl AppController {
                 default_dir: &item.default_dir,
                 custom_dir: &item.custom_dir,
                 is_msix: matches!(item.spec.installer_kind, InstallerKind::Msix),
-                installable: !matches!(
-                    item.spec.installer_kind,
-                    InstallerKind::ExistingAppOnly
-                ),
-                uninstallable: !matches!(
-                    item.spec.installer_kind,
-                    InstallerKind::ExistingAppOnly
-                ),
                 custom_dir_supported: !matches!(item.spec.installer_kind, InstallerKind::Msix)
                     && !matches!(item.spec.installer_kind, InstallerKind::WingetOnly)
                     && !matches!(item.spec.installer_kind, InstallerKind::FnmNode)
-                    && !matches!(item.spec.installer_kind, InstallerKind::ExistingAppOnly)
                     && !matches!(item.spec.installer_kind, InstallerKind::CustomExe { .. })
                     && !matches!(
                         item.spec.installer_kind,

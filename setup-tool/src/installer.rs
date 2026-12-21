@@ -1102,19 +1102,6 @@ pub fn install_app_async(
             install_node_with_fnm(spec, node_version.as_deref(), &bus);
             return;
         }
-        if matches!(spec.installer_kind, InstallerKind::ExistingAppOnly) {
-            let error = crate::tr!(
-                "Visual Studio Installer chỉ có thể mở khi đã được cài cùng Visual Studio.",
-                "Visual Studio Installer can only be opened after it has been installed with Visual Studio."
-            );
-            bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
-            bus.push(WorkerEvent::InstallFinished {
-                app_id: spec.id.to_string(),
-                status: DetectionStatus::Failed(error),
-            });
-            return;
-        }
-
         let (effective_dir_raw, was_reset) = resolve_effective_install_dir(
             spec,
             &custom_dir_raw,
@@ -1153,7 +1140,6 @@ pub fn install_app_async(
         let supports_custom_dir = match spec.installer_kind {
             InstallerKind::Msix => false,
             InstallerKind::FnmNode => false,
-            InstallerKind::ExistingAppOnly => false,
             InstallerKind::WixMsi { location_prop } => !location_prop.trim().is_empty(),
             InstallerKind::CustomExe { .. } | InstallerKind::WingetOnly => false,
             _ => true,
@@ -1227,7 +1213,6 @@ pub fn install_app_async(
                 }
                 InstallerKind::Msix => {}
                 InstallerKind::FnmNode => {}
-                InstallerKind::ExistingAppOnly => {}
                 InstallerKind::WingetOnly => {}
                 InstallerKind::CustomExe { winget_override, .. } => {
                     if let Some(override_args) = winget_override {
@@ -1445,7 +1430,6 @@ pub fn install_app_async(
                     .output()
             }
             InstallerKind::FnmNode => return,
-            InstallerKind::ExistingAppOnly => return,
             InstallerKind::CustomExe { direct_args, .. } => {
                 run_exe_installer_with_uac_fallback(&temp_path, direct_args, spec.name, &bus)
             }
@@ -2081,20 +2065,6 @@ pub fn uninstall_app_async(
 ) {
     spawn_os_worker(move || {
         let _busy = BusyGuard::new();
-        if matches!(spec.installer_kind, InstallerKind::ExistingAppOnly) {
-            let current = detect_app(spec, None);
-            let error = crate::tr!(
-                "Visual Studio Installer là thành phần do Visual Studio quản lý và không thể gỡ riêng tại đây.",
-                "Visual Studio Installer is managed by Visual Studio and cannot be uninstalled separately here."
-            );
-            bus.push(WorkerEvent::Log(format!("⚠ [{}] {}", spec.name, error)));
-            bus.push(WorkerEvent::UninstallFinished {
-                app_id: spec.id.to_string(),
-                status: current,
-                error: Some(error),
-            });
-            return;
-        }
         let dir_hint = install_dir_hint
             .as_deref()
             .map(str::trim)
@@ -2105,7 +2075,6 @@ pub fn uninstall_app_async(
                         InstallerKind::Msix
                             | InstallerKind::WingetOnly
                             | InstallerKind::FnmNode
-                            | InstallerKind::ExistingAppOnly
                     )
             });
 
