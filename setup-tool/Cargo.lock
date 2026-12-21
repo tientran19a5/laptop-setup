@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "laptop-setup"
-version = "0.4.20"
+version = "0.4.21"
 dependencies = [
  "serde",
  "serde_json",

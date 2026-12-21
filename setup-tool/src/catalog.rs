@@ -351,10 +351,10 @@ pub const APPS: &[AppSpec] = &[
     },
     AppSpec {
         id: "antigravity",
-        name: "Antigravity IDE",
+        name: "Antigravity App",
         icon_svg: include_str!("../assets/icons/antigravity.svg"),
         publisher: "Google",
-        category: "Môi trường phát triển tích hợp (IDE)",
+        category: "Nền tảng phát triển agentic",
         category_en: "Agentic development platform",
         description: "Nền tảng phát triển agentic của Google, điều phối các tác nhân AI trên nhiều workspace với trình soạn thảo, terminal và trình duyệt tích hợp.",
         description_en: "Google's agentic development platform for orchestrating AI agents across workspaces, with an integrated editor, terminal, and browser.",
