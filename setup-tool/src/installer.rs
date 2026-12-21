@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
-use std::os::windows::process::CommandExt;
+use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1035,6 +1035,57 @@ fn install_node_with_fnm(spec: &'static AppSpec, raw_version: Option<&str>, bus:
     }
 }
 
+fn run_exe_installer_with_uac_fallback(
+    path: &Path,
+    args: &[&str],
+    app_name: &str,
+    bus: &EventBus,
+) -> std::io::Result<Output> {
+    match Command::new(path)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        Err(error) if error.raw_os_error() == Some(740) => {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "ℹ Đang yêu cầu quyền Quản trị viên (UAC) để cài đặt {}...",
+                "ℹ Requesting Administrator permission (UAC) to install {}...",
+                app_name
+            )));
+
+            let file = path.to_string_lossy();
+            let params = args.join(" ");
+            let working_dir = path.parent().and_then(Path::to_str);
+            let exit_code = crate::win32::run_elevated_and_wait(
+                &file,
+                &params,
+                working_dir,
+                900_000,
+            )
+            .map_err(|error| match error {
+                crate::win32::ElevatedRunError::Cancelled => std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "Administrator permission request was cancelled.",
+                ),
+                crate::win32::ElevatedRunError::TimedOut => std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Elevated installer timed out.",
+                ),
+                crate::win32::ElevatedRunError::Failed(message) => {
+                    std::io::Error::new(std::io::ErrorKind::Other, message)
+                }
+            })?;
+
+            Ok(Output {
+                status: std::process::ExitStatus::from_raw(exit_code.unwrap_or(0) as u32),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+        result => result,
+    }
+}
+
 pub fn install_app_async(
     spec: &'static AppSpec,
     custom_dir_raw: String,
@@ -1395,10 +1446,9 @@ pub fn install_app_async(
             }
             InstallerKind::FnmNode => return,
             InstallerKind::ExistingAppOnly => return,
-            InstallerKind::CustomExe { direct_args, .. } => Command::new(&temp_path)
-                .args(direct_args)
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(),
+            InstallerKind::CustomExe { direct_args, .. } => {
+                run_exe_installer_with_uac_fallback(&temp_path, direct_args, spec.name, &bus)
+            }
             InstallerKind::WingetOnly => return,
         };
 
