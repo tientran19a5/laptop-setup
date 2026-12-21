@@ -949,6 +949,25 @@ pub fn run_elevated_and_wait(
     working_dir: Option<&str>,
     timeout_ms: DWORD,
 ) -> Result<Option<i32>, ElevatedRunError> {
+    run_elevated_and_wait_with_show(file, params, working_dir, timeout_ms, SW_HIDE)
+}
+
+pub fn run_elevated_and_wait_visible(
+    file: &str,
+    params: &str,
+    working_dir: Option<&str>,
+    timeout_ms: DWORD,
+) -> Result<Option<i32>, ElevatedRunError> {
+    run_elevated_and_wait_with_show(file, params, working_dir, timeout_ms, SW_SHOW)
+}
+
+fn run_elevated_and_wait_with_show(
+    file: &str,
+    params: &str,
+    working_dir: Option<&str>,
+    timeout_ms: DWORD,
+    show_mode: i32,
+) -> Result<Option<i32>, ElevatedRunError> {
     let verb_w = to_wide("runas");
     let file_w = to_wide(file.trim().trim_matches('"'));
     let params_trimmed = params.trim();
@@ -966,7 +985,7 @@ pub fn run_elevated_and_wait(
         lpFile: file_w.as_ptr(),
         lpParameters: params_w.as_ref().map_or(null(), |v| v.as_ptr()),
         lpDirectory: dir_w.as_ref().map_or(null(), |v| v.as_ptr()),
-        nShow: SW_HIDE,
+        nShow: show_mode,
         hInstApp: null_mut(),
         lpIDList: null_mut(),
         lpClass: null(),

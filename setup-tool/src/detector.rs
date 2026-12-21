@@ -157,14 +157,33 @@ fn run_cli_version(cli_path: &Path) -> Option<String> {
 }
 
 fn verify_install_dir(dir: &Path, spec: &AppSpec) -> Option<(String, String, String)> {
-    let exe = dir.join(spec.exe_rel_path);
+    let expected_exe_name = Path::new(spec.exe_rel_path)
+        .file_name()
+        .and_then(|name| name.to_str());
+    let direct_exe_path = dir.is_file()
+        && dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .zip(expected_exe_name)
+            .map(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
+            .unwrap_or(false);
+    let install_dir = if direct_exe_path {
+        dir.parent()?
+    } else {
+        dir
+    };
+    let exe = if direct_exe_path {
+        dir.to_path_buf()
+    } else {
+        install_dir.join(spec.exe_rel_path)
+    };
     if exe.is_file() {
-        let ver = read_version_from_dir(dir, spec)
+        let ver = read_version_from_dir(install_dir, spec)
             .or_else(|| read_exe_file_version(&exe))
             .or_else(|| {
                 spec.cli_shim_rel_paths
                     .iter()
-                    .map(|rel| dir.join(rel))
+                    .map(|rel| install_dir.join(rel))
                     .find(|p| p.is_file())
                     .and_then(|p| run_cli_version(&p))
             })
@@ -172,18 +191,20 @@ fn verify_install_dir(dir: &Path, spec: &AppSpec) -> Option<(String, String, Str
 
         return Some((
             ver,
-            dir.to_string_lossy().to_string(),
+            install_dir.to_string_lossy().to_string(),
             exe.to_string_lossy().to_string(),
         ));
     }
 
     for rel in spec.cli_shim_rel_paths {
-        let shim = dir.join(rel);
+        let shim = install_dir.join(rel);
         if shim.is_file() {
-            if let Some(ver) = read_version_from_dir(dir, spec).or_else(|| run_cli_version(&shim)) {
+            if let Some(ver) =
+                read_version_from_dir(install_dir, spec).or_else(|| run_cli_version(&shim))
+            {
                 return Some((
                     ver,
-                    dir.to_string_lossy().to_string(),
+                    install_dir.to_string_lossy().to_string(),
                     shim.to_string_lossy().to_string(),
                 ));
             }
@@ -386,6 +407,7 @@ fn detect_layer2_dirs(spec: &AppSpec, custom_dir_hint: Option<&str>) -> Option<D
         InstallerKind::Msix
             | InstallerKind::WingetOnly
             | InstallerKind::FnmNode
+            | InstallerKind::InteractiveExe
     );
     if let Some(hint) = custom_dir_hint.filter(|_| hint_allowed) {
         let trimmed = hint.trim().trim_matches('"');

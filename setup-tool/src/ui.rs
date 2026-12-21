@@ -1043,6 +1043,7 @@ impl AppController {
                     && !matches!(item.spec.installer_kind, InstallerKind::WingetOnly)
                     && !matches!(item.spec.installer_kind, InstallerKind::FnmNode)
                     && !matches!(item.spec.installer_kind, InstallerKind::CustomExe { .. })
+                    && !matches!(item.spec.installer_kind, InstallerKind::InteractiveExe)
                     && !matches!(
                         item.spec.installer_kind,
                         InstallerKind::WixMsi { location_prop } if location_prop.trim().is_empty()

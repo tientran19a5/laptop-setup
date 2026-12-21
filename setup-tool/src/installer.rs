@@ -1040,6 +1040,7 @@ fn run_exe_installer_with_uac_fallback(
     args: &[&str],
     app_name: &str,
     bus: &EventBus,
+    show_installer_window: bool,
 ) -> std::io::Result<Output> {
     match Command::new(path)
         .args(args)
@@ -1056,13 +1057,12 @@ fn run_exe_installer_with_uac_fallback(
             let file = path.to_string_lossy();
             let params = args.join(" ");
             let working_dir = path.parent().and_then(Path::to_str);
-            let exit_code = crate::win32::run_elevated_and_wait(
-                &file,
-                &params,
-                working_dir,
-                900_000,
-            )
-            .map_err(|error| match error {
+            let elevated_run = if show_installer_window {
+                crate::win32::run_elevated_and_wait_visible
+            } else {
+                crate::win32::run_elevated_and_wait
+            };
+            let exit_code = elevated_run(&file, &params, working_dir, 900_000).map_err(|error| match error {
                 crate::win32::ElevatedRunError::Cancelled => std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
                     "Administrator permission request was cancelled.",
@@ -1141,7 +1141,9 @@ pub fn install_app_async(
             InstallerKind::Msix => false,
             InstallerKind::FnmNode => false,
             InstallerKind::WixMsi { location_prop } => !location_prop.trim().is_empty(),
-            InstallerKind::CustomExe { .. } | InstallerKind::WingetOnly => false,
+            InstallerKind::CustomExe { .. }
+            | InstallerKind::InteractiveExe
+            | InstallerKind::WingetOnly => false,
             _ => true,
         };
         let dir_hint = if supports_custom_dir {
@@ -1213,6 +1215,7 @@ pub fn install_app_async(
                 }
                 InstallerKind::Msix => {}
                 InstallerKind::FnmNode => {}
+                InstallerKind::InteractiveExe => {}
                 InstallerKind::WingetOnly => {}
                 InstallerKind::CustomExe { winget_override, .. } => {
                     if let Some(override_args) = winget_override {
@@ -1374,18 +1377,36 @@ pub fn install_app_async(
             return;
         }
 
+        let is_interactive_installer = matches!(spec.installer_kind, InstallerKind::InteractiveExe);
+        let installer_step = if is_interactive_installer {
+            crate::tr!("Đang mở bộ cài...", "Opening the installer...")
+        } else {
+            crate::tr!(
+                "Đang giải nén & cài đặt ngầm (Silent Install)...",
+                "Running the silent installer..."
+            )
+        };
         bus.push(WorkerEvent::StatusUpdated {
             app_id: spec.id.to_string(),
             status: DetectionStatus::Installing {
-                step: crate::tr!("Đang giải nén & cài đặt ngầm (Silent Install)...", "Running the silent installer..."),
+                step: installer_step,
                 percent: Some(95),
             },
         });
-        bus.push(WorkerEvent::Log(crate::tr!(
-            "▶ Đang chạy trình cài đặt ngầm cho {}...",
-            "▶ Running the silent installer for {}...",
-            spec.name
-        )));
+        let installer_log = if is_interactive_installer {
+            crate::tr!(
+                "▶ Đang mở bộ cài cho {}...",
+                "▶ Opening the installer for {}...",
+                spec.name
+            )
+        } else {
+            crate::tr!(
+                "▶ Đang chạy trình cài đặt ngầm cho {}...",
+                "▶ Running the silent installer for {}...",
+                spec.name
+            )
+        };
+        bus.push(WorkerEvent::Log(installer_log));
 
         let run_res = match spec.installer_kind {
             InstallerKind::InnoSetup { merge_tasks } => {
@@ -1431,7 +1452,16 @@ pub fn install_app_async(
             }
             InstallerKind::FnmNode => return,
             InstallerKind::CustomExe { direct_args, .. } => {
-                run_exe_installer_with_uac_fallback(&temp_path, direct_args, spec.name, &bus)
+                run_exe_installer_with_uac_fallback(
+                    &temp_path,
+                    direct_args,
+                    spec.name,
+                    &bus,
+                    false,
+                )
+            }
+            InstallerKind::InteractiveExe => {
+                run_exe_installer_with_uac_fallback(&temp_path, &[], spec.name, &bus, true)
             }
             InstallerKind::WingetOnly => return,
         };
@@ -2075,6 +2105,7 @@ pub fn uninstall_app_async(
                         InstallerKind::Msix
                             | InstallerKind::WingetOnly
                             | InstallerKind::FnmNode
+                            | InstallerKind::InteractiveExe
                     )
             });
 
