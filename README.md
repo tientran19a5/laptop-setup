@@ -35,7 +35,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 | **Starship** | `Starship.Starship` | WiX (`.msi`) | Custom `APPLICATIONFOLDER`, latest `starship-x86_64-pc-windows-msvc.msi` GitHub release fallback |
 | **Steam** | `Valve.Steam` | NSIS (`.exe`) | Custom `/S /D=<dir>`, official Steam CDN multi-mirror fallback |
 | **Google Chrome** | `Google.Chrome` | WiX (`.msi`) | Official Google 64-bit Enterprise MSI silent fallback |
-| **Antigravity App** | `Google.AntigravityIDE` | Inno Setup (`.exe`) | Custom install folder, silent install, official Google x64 fallback |
+| **Antigravity App** | `Google.Antigravity` | NSIS (`.exe`) | Custom `/S /D=<dir>`, official Google x64 fallback |
 
 ## CLI Usage
 
