@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Node.js">
+  <path fill="#339933" d="M32 2 58 17v30L32 62 6 47V17z"/>
+  <text x="32" y="34" fill="#fff" font-family="Arial,sans-serif" font-size="15" font-weight="700" text-anchor="middle">node</text>
+  <text x="32" y="47" fill="#fff" font-family="Arial,sans-serif" font-size="10" font-weight="700" text-anchor="middle">JS</text>
+</svg>

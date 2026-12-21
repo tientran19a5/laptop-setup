@@ -714,6 +714,30 @@ fn finalize_git_post_install(
     )));
 }
 
+fn finalize_fnm_post_install(spec: &AppSpec, verified: &DetectionStatus, bus: &EventBus) {
+    if spec.id != "fnm" || !verified.is_installed() {
+        return;
+    }
+
+    match crate::terminal_setup::ensure_pwsh_fnm_profile(
+        &crate::terminal_setup::resolve_pwsh_profile_path(),
+    ) {
+        Ok(true) => bus.push(WorkerEvent::Log(crate::tr!(
+            "✔ Đã bật fnm trong PowerShell profile; mở lại PowerShell để sử dụng.",
+            "✔ Enabled fnm in the PowerShell profile; restart PowerShell to use it."
+        ))),
+        Ok(false) => bus.push(WorkerEvent::Log(crate::tr!(
+            "ℹ PowerShell profile đã cấu hình fnm.",
+            "ℹ The PowerShell profile already configures fnm."
+        ))),
+        Err(err) => bus.push(WorkerEvent::Log(crate::tr!(
+            "⚠ Đã cài fnm nhưng chưa cấu hình được PowerShell profile: {}",
+            "⚠ fnm installed, but the PowerShell profile could not be configured: {}",
+            err
+        ))),
+    }
+}
+
 pub fn apply_terminal_setup_async(
     starting_dir: String,
     font_size: String,
@@ -827,7 +851,7 @@ pub fn install_app_async(
         let supports_custom_dir = match spec.installer_kind {
             InstallerKind::Msix => false,
             InstallerKind::WixMsi { location_prop } => !location_prop.trim().is_empty(),
-            InstallerKind::CustomExe { .. } => false,
+            InstallerKind::CustomExe { .. } | InstallerKind::WingetOnly => false,
             _ => true,
         };
         let dir_hint = if supports_custom_dir {
@@ -893,6 +917,7 @@ pub fn install_app_async(
                     }
                 }
                 InstallerKind::Msix => {}
+                InstallerKind::WingetOnly => {}
                 InstallerKind::CustomExe { winget_override, .. } => {
                     if let Some(override_args) = winget_override {
                         wg_args.push("--override".to_string());
@@ -945,6 +970,7 @@ pub fn install_app_async(
                         spec.name
                     )));
                     finalize_git_post_install(spec, &verified, &git_cfg, &bus);
+                    finalize_fnm_post_install(spec, &verified, &bus);
                     finalize_terminal_post_install(spec, &verified, &terminal_dir_cfg, &bus);
                     bus.push(WorkerEvent::InstallFinished {
                         app_id: spec.id.to_string(),
@@ -956,22 +982,46 @@ pub fn install_app_async(
                 let code_note = exit_code
                     .map(|c| crate::tr!(" (mã thoát: 0x{:X})", " (exit code: 0x{:X})", c as u32))
                     .unwrap_or_default();
-                bus.push(WorkerEvent::Log(crate::tr!(
-                    "⚠ Winget chưa hoàn tất{}, tự động chuyển sang tải trực tiếp gói cài đặt...",
-                    "⚠ Winget did not finish{}, falling back to a direct download...",
-                    code_note
-                )));
+                if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+                    bus.push(WorkerEvent::Log(crate::tr!(
+                        "⚠ Winget chưa hoàn tất{}; ứng dụng này không có bộ cài dự phòng.",
+                        "⚠ Winget did not finish{}; this app has no installer fallback.",
+                        code_note
+                    )));
+                } else {
+                    bus.push(WorkerEvent::Log(crate::tr!(
+                        "⚠ Winget chưa hoàn tất{}, tự động chuyển sang tải trực tiếp gói cài đặt...",
+                        "⚠ Winget did not finish{}, falling back to a direct download...",
+                        code_note
+                    )));
+                }
             } else {
-                bus.push(WorkerEvent::Log(crate::tr!(
-                    "⚠ Không gọi được Winget, tự động chuyển sang tải trực tiếp...",
-                    "⚠ Could not run Winget, falling back to a direct download..."
-                )));
+                let message = if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+                    crate::tr!(
+                        "⚠ Không gọi được Winget; ứng dụng này chỉ cài được qua Winget.",
+                        "⚠ Could not run Winget; this app can only be installed via Winget."
+                    )
+                } else {
+                    crate::tr!(
+                        "⚠ Không gọi được Winget, tự động chuyển sang tải trực tiếp...",
+                        "⚠ Could not run Winget, falling back to a direct download..."
+                    )
+                };
+                bus.push(WorkerEvent::Log(message));
             }
         } else {
-            bus.push(WorkerEvent::Log(crate::tr!(
-                "ℹ Máy chưa có Winget, tự động tải bộ cài trực tiếp từ nguồn chính chủ...",
-                "ℹ Winget is not available, downloading the installer directly from the official source..."
-            )));
+            let message = if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+                crate::tr!(
+                    "ℹ Máy chưa có Winget; ứng dụng này chỉ cài được qua Winget.",
+                    "ℹ Winget is unavailable; this app can only be installed via Winget."
+                )
+            } else {
+                crate::tr!(
+                    "ℹ Máy chưa có Winget, tự động tải bộ cài trực tiếp từ nguồn chính chủ...",
+                    "ℹ Winget is not available, downloading the installer directly from the official source..."
+                )
+            };
+            bus.push(WorkerEvent::Log(message));
         }
 
         // Attempt 2: Resilient Multi-Mirror Direct Download
@@ -992,6 +1042,19 @@ pub fn install_app_async(
             if !candidate_urls.iter().any(|existing| existing == u) {
                 candidate_urls.push(u.to_string());
             }
+        }
+
+        if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+            let msg = crate::tr!(
+                "Không thể cài đặt qua Winget; ứng dụng này không có bộ cài dự phòng.",
+                "Could not install via Winget; this app has no installer fallback."
+            );
+            bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, msg)));
+            bus.push(WorkerEvent::InstallFinished {
+                app_id: spec.id.to_string(),
+                status: DetectionStatus::Failed(msg),
+            });
+            return;
         }
 
         let staging_dir = TempDirGuard(TempDirGuard::create("laptop-setup-dl"));
@@ -1069,6 +1132,7 @@ pub fn install_app_async(
                 .args(direct_args)
                 .creation_flags(CREATE_NO_WINDOW)
                 .output(),
+            InstallerKind::WingetOnly => return,
         };
 
         let _ = fs::remove_file(&temp_path);
@@ -1084,6 +1148,7 @@ pub fn install_app_async(
                         spec.name
                     )));
                     finalize_git_post_install(spec, &verified, &git_cfg, &bus);
+                    finalize_fnm_post_install(spec, &verified, &bus);
                     finalize_terminal_post_install(spec, &verified, &terminal_dir_cfg, &bus);
                     bus.push(WorkerEvent::InstallFinished {
                         app_id: spec.id.to_string(),
@@ -1529,6 +1594,17 @@ fn finalize_post_uninstall(spec: &AppSpec, bus: &EventBus) {
     if spec.id == "git" {
         bus.push(WorkerEvent::GitIdentityLoaded(GitIdentity::default()));
     }
+    if spec.id == "fnm" && !detect_app(spec, None).is_installed() {
+        if let Err(err) = crate::terminal_setup::remove_pwsh_fnm_profile(
+            &crate::terminal_setup::resolve_pwsh_profile_path(),
+        ) {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "⚠ Đã gỡ fnm nhưng chưa cập nhật được PowerShell profile: {}",
+                "⚠ fnm was uninstalled, but the PowerShell profile could not be updated: {}",
+                err
+            )));
+        }
+    }
     if matches!(spec.id, "terminal" | "powershell" | "starship") {
         bus.push(WorkerEvent::TerminalSetupLoaded(
             crate::terminal_setup::detect_terminal_setup(None),
@@ -1546,7 +1622,13 @@ pub fn uninstall_app_async(
         let dir_hint = install_dir_hint
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty() && !matches!(spec.installer_kind, InstallerKind::Msix));
+            .filter(|s| {
+                !s.is_empty()
+                    && !matches!(
+                        spec.installer_kind,
+                        InstallerKind::Msix | InstallerKind::WingetOnly
+                    )
+            });
 
         let current = detect_app(spec, dir_hint);
         let detected_dir = match &current {

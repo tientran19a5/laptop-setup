@@ -381,7 +381,10 @@ fn detect_layer2_dirs(spec: &AppSpec, custom_dir_hint: Option<&str>) -> Option<D
     let mut dir_candidates: Vec<PathBuf> = Vec::new();
     // MSIX packages are registered by Windows (layer 1c). Their folders under `WindowsApps` can linger
     // on disk after removal, so an auto-filled folder hint must never count as proof of installation.
-    let hint_allowed = !matches!(spec.installer_kind, InstallerKind::Msix);
+    let hint_allowed = !matches!(
+        spec.installer_kind,
+        InstallerKind::Msix | InstallerKind::WingetOnly
+    );
     if let Some(hint) = custom_dir_hint.filter(|_| hint_allowed) {
         let trimmed = hint.trim().trim_matches('"');
         if !trimmed.is_empty() {
@@ -413,8 +416,17 @@ fn detect_layer2_dirs(spec: &AppSpec, custom_dir_hint: Option<&str>) -> Option<D
     None
 }
 
+fn is_fnm_managed_node_path(path: &Path) -> bool {
+    let normalized = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    normalized.contains("\\fnm_multishells\\")
+        || normalized.contains("\\fnm\\node-versions\\")
+}
+
 fn detect_layer3_path(spec: &AppSpec, path_dirs: &[PathBuf]) -> Option<DetectionStatus> {
     for p in path_dirs {
+        if spec.id == "nodejs" && is_fnm_managed_node_path(p) {
+            continue;
+        }
         let root_candidate = if p
             .file_name()
             .and_then(|n| n.to_str())

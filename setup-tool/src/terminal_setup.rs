@@ -17,6 +17,10 @@ pub const DEFAULT_DEV_DIR: &str = r"%USERPROFILE%\dev";
 pub const DEFAULT_FONT_SIZE: u16 = 12;
 pub const DEFAULT_LINE_HEIGHT: &str = "1.25";
 
+const FNM_PROFILE_MARKER: &str = "# fnm - Node.js version manager";
+const FNM_PROFILE_COMMAND: &str =
+    "fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression";
+
 const JETBRAINS_MONO_FONT_URLS: &[&str] = &[
     "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip",
 ];
@@ -640,6 +644,81 @@ pub fn ensure_pwsh_starship_profile(profile_path: &Path) -> Result<bool, String>
         crate::tr!(
             "Không thể ghi PowerShell profile: {}",
             "Could not write PowerShell profile: {}",
+            e
+        )
+    })?;
+    Ok(true)
+}
+
+pub fn ensure_pwsh_fnm_profile(profile_path: &Path) -> Result<bool, String> {
+    let existing = fs::read_to_string(profile_path).unwrap_or_default();
+    if existing.lines().any(|line| {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        !trimmed.starts_with('#')
+            && lower.contains("fnm env")
+            && lower.contains("--shell powershell")
+    }) {
+        return Ok(false);
+    }
+
+    if let Some(parent) = profile_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            crate::tr!(
+                "Không thể tạo thư mục PowerShell profile: {}",
+                "Could not create PowerShell profile folder: {}",
+                e
+            )
+        })?;
+    }
+
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push_str("\r\n");
+    }
+    if !updated.trim().is_empty() {
+        updated.push_str("\r\n");
+    }
+    updated.push_str(FNM_PROFILE_MARKER);
+    updated.push_str("\r\n");
+    updated.push_str(FNM_PROFILE_COMMAND);
+    updated.push_str("\r\n");
+
+    fs::write(profile_path, updated).map_err(|e| {
+        crate::tr!(
+            "Không thể ghi PowerShell profile: {}",
+            "Could not write PowerShell profile: {}",
+            e
+        )
+    })?;
+    Ok(true)
+}
+
+pub fn remove_pwsh_fnm_profile(profile_path: &Path) -> Result<bool, String> {
+    let Ok(existing) = fs::read_to_string(profile_path) else {
+        return Ok(false);
+    };
+    let mut updated = existing.clone();
+    for line_ending in ["\r\n", "\n"] {
+        let block = format!(
+            "{}{}{}{}",
+            FNM_PROFILE_MARKER, line_ending, FNM_PROFILE_COMMAND, line_ending
+        );
+        updated = updated.replace(&block, "");
+        let block_without_final_newline = format!(
+            "{}{}{}",
+            FNM_PROFILE_MARKER, line_ending, FNM_PROFILE_COMMAND
+        );
+        updated = updated.replace(&block_without_final_newline, "");
+    }
+    if updated == existing {
+        return Ok(false);
+    }
+
+    fs::write(profile_path, updated).map_err(|e| {
+        crate::tr!(
+            "Không thể cập nhật PowerShell profile: {}",
+            "Could not update PowerShell profile: {}",
             e
         )
     })?;
