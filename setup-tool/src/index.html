@@ -101,7 +101,12 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="btn-self-update" class="btn btn-cobalt update-pill" type="button" style="display:none"></button>
+        <button id="btn-self-update" class="btn btn-outline update-pill" type="button" style="display:none">
+          <svg class="update-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"></path>
+          </svg>
+          <span class="update-label"></span>
+        </button>
         <div class="seg" role="group" aria-label="Theme">
           <button class="seg-btn" id="theme-light" data-theme-pick="light" type="button" data-i18n="themeLight"></button>
           <button class="seg-btn" id="theme-dark" data-theme-pick="dark" type="button" data-i18n="themeDark"></button>
@@ -1134,7 +1139,7 @@
     if (s.update_available) {
       upBtn.style.display = 'inline-flex';
       upBtn.disabled = !!s.update_in_progress;
-      upBtn.textContent = s.update_in_progress
+      upBtn.querySelector('.update-label').textContent = s.update_in_progress
         ? T('updating')
         : (s.update_error ? T('updateFailed') : T('updateBtn', { remote: s.update_remote_version || '' }));
       upBtn.title = s.update_error || '';

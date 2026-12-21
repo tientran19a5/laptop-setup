@@ -1322,7 +1322,14 @@ html, body {
 .update-pill {
   height: 32px;
   font-weight: 600;
-  box-shadow: 0 0 0 3px rgba(51, 208, 151, 0.16);
+  color: var(--update-fg);
+  border-color: var(--emerald-border);
+  background: var(--emerald-bg);
+}
+
+.update-pill:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--emerald-border);
 }
 
 .modal {
