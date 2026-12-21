@@ -5,6 +5,7 @@ use crate::detector::{
 };
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
@@ -822,6 +823,39 @@ fn fnm_install_args(version: &str) -> [String; 3] {
     ["install".into(), "--use".into(), version.to_string()]
 }
 
+fn fnm_environment_from_json(
+    output: &[u8],
+    inherited_path: Option<&OsStr>,
+) -> Result<HashMap<String, String>, String> {
+    let mut env: HashMap<String, String> = serde_json::from_slice(output)
+        .map_err(|error| format!("Could not read fnm environment: {}", error))?;
+    let multishell_path = env
+        .get("FNM_MULTISHELL_PATH")
+        .filter(|path| !path.trim().is_empty())
+        .ok_or_else(|| "fnm env did not return FNM_MULTISHELL_PATH".to_string())?;
+
+    let mut path_dirs = vec![PathBuf::from(multishell_path)];
+    if let Some(inherited_path) = inherited_path {
+        path_dirs.extend(std::env::split_paths(inherited_path));
+    }
+    let path = std::env::join_paths(path_dirs)
+        .map_err(|error| format!("Could not prepare fnm PATH: {}", error))?;
+    env.insert("PATH".into(), path.to_string_lossy().into_owned());
+    Ok(env)
+}
+
+fn fnm_child_environment(fnm_exe: &Path) -> Result<HashMap<String, String>, String> {
+    let output = Command::new(fnm_exe)
+        .args(["env", "--json"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| format!("Could not run fnm env --json: {}", error))?;
+    if !output.status.success() {
+        return Err(command_error("fnm env --json", output));
+    }
+    fnm_environment_from_json(&output.stdout, std::env::var_os("PATH").as_deref())
+}
+
 fn install_node_with_fnm(spec: &'static AppSpec, raw_version: Option<&str>, bus: &EventBus) {
     let version = match normalize_fnm_node_version(raw_version) {
         Ok(version) => version,
@@ -846,6 +880,22 @@ fn install_node_with_fnm(spec: &'static AppSpec, raw_version: Option<&str>, bus:
         });
         return;
     };
+    let fnm_env = match fnm_child_environment(&fnm_exe) {
+        Ok(env) => env,
+        Err(error) => {
+            let error = crate::tr!(
+                "Không khởi tạo được môi trường fnm: {}",
+                "Could not initialize fnm environment: {}",
+                error
+            );
+            bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
+            bus.push(WorkerEvent::InstallFinished {
+                app_id: spec.id.to_string(),
+                status: DetectionStatus::Failed(error),
+            });
+            return;
+        }
+    };
 
     bus.push(WorkerEvent::StatusUpdated {
         app_id: spec.id.to_string(),
@@ -866,6 +916,7 @@ fn install_node_with_fnm(spec: &'static AppSpec, raw_version: Option<&str>, bus:
 
     let output = match Command::new(&fnm_exe)
         .args(fnm_install_args(&version))
+        .envs(fnm_env)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
     {
@@ -2650,6 +2701,31 @@ fn clean_progress_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_fnm_environment_json_sets_multishell_path_before_inherited_path() {
+        let fnm_env = fnm_environment_from_json(
+            br#"{"FNM_DIR":"C:\\Users\\test\\AppData\\Roaming\\fnm","FNM_MULTISHELL_PATH":"C:\\Users\\test\\AppData\\Local\\fnm_multishells\\123"}"#,
+            Some(OsStr::new(r"C:\Windows;C:\Tools")),
+        )
+        .unwrap();
+
+        assert_eq!(
+            fnm_env.get("FNM_DIR").map(String::as_str),
+            Some(r"C:\Users\test\AppData\Roaming\fnm")
+        );
+        let paths: Vec<PathBuf> = std::env::split_paths(OsStr::new(fnm_env.get("PATH").unwrap()))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from(r"C:\Users\test\AppData\Local\fnm_multishells\123"),
+                PathBuf::from(r"C:\Windows"),
+                PathBuf::from(r"C:\Tools"),
+            ]
+        );
+        assert!(fnm_environment_from_json(br#"{"FNM_DIR":"C:\\fnm"}"#, None).is_err());
+    }
 
     #[test]
     fn test_fnm_node_version_and_install_args() {
