@@ -856,6 +856,62 @@ fn fnm_child_environment(fnm_exe: &Path) -> Result<HashMap<String, String>, Stri
     fnm_environment_from_json(&output.stdout, std::env::var_os("PATH").as_deref())
 }
 
+fn fnm_message_is_windows_access_denied(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("os error 5") || lower.contains("access is denied")
+}
+
+fn fnm_output_is_windows_access_denied(output: &std::process::Output) -> bool {
+    let message = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fnm_message_is_windows_access_denied(&message)
+}
+
+fn run_fnm_install_with_retry(
+    fnm_exe: &Path,
+    fnm_env: &HashMap<String, String>,
+    version: &str,
+    spec: &AppSpec,
+    bus: &EventBus,
+) -> Result<std::process::Output, String> {
+    let mut retried_file_lock = false;
+    loop {
+        let output = Command::new(fnm_exe)
+            .args(fnm_install_args(version))
+            .envs(fnm_env.iter())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|error| format!("Could not run fnm: {}", error))?;
+
+        if output.status.success()
+            || retried_file_lock
+            || !fnm_output_is_windows_access_denied(&output)
+        {
+            return Ok(output);
+        }
+
+        retried_file_lock = true;
+        bus.push(WorkerEvent::Log(crate::tr!(
+            "⚠ Windows đang giữ tệp Node vừa tải. Chờ 5 giây rồi thử lại fnm một lần.",
+            "⚠ Windows is holding a newly downloaded Node file. Waiting 5 seconds, then retrying fnm once."
+        )));
+        bus.push(WorkerEvent::StatusUpdated {
+            app_id: spec.id.to_string(),
+            status: DetectionStatus::Installing {
+                step: crate::tr!(
+                    "Đang chờ Windows nhả tệp Node rồi thử lại...",
+                    "Waiting for Windows to release the Node file before retrying..."
+                ),
+                percent: Some(92),
+            },
+        });
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+
 fn install_node_with_fnm(spec: &'static AppSpec, raw_version: Option<&str>, bus: &EventBus) {
     let version = match normalize_fnm_node_version(raw_version) {
         Ok(version) => version,
@@ -914,12 +970,7 @@ fn install_node_with_fnm(spec: &'static AppSpec, raw_version: Option<&str>, bus:
         version
     )));
 
-    let output = match Command::new(&fnm_exe)
-        .args(fnm_install_args(&version))
-        .envs(fnm_env)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-    {
+    let output = match run_fnm_install_with_retry(&fnm_exe, &fnm_env, &version, spec, bus) {
         Ok(output) => output,
         Err(error) => {
             let error = crate::tr!(
@@ -937,7 +988,17 @@ fn install_node_with_fnm(spec: &'static AppSpec, raw_version: Option<&str>, bus:
     };
 
     if !output.status.success() {
+        let is_access_denied = fnm_output_is_windows_access_denied(&output);
         let error = command_error("fnm install", output);
+        let error = if is_access_denied {
+            crate::tr!(
+                "Windows đã từ chối chuyển tệp Node vào thư mục fnm. Trình quét bảo mật có thể đang giữ tệp; hãy chờ rồi thử lại. Chi tiết: {}",
+                "Windows denied moving the Node files into fnm's folder. A security scanner may be holding a file; wait and retry. Details: {}",
+                error
+            )
+        } else {
+            error
+        };
         bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
         bus.push(WorkerEvent::InstallFinished {
             app_id: spec.id.to_string(),
@@ -2701,6 +2762,19 @@ fn clean_progress_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_fnm_windows_access_denied_retry_matcher() {
+        assert!(fnm_message_is_windows_access_denied(
+            "Can't download the requested binary: Access is denied. (os error 5)"
+        ));
+        assert!(fnm_message_is_windows_access_denied(
+            "拒绝访问 (os error 5)"
+        ));
+        assert!(!fnm_message_is_windows_access_denied(
+            "error sending request for url"
+        ));
+    }
 
     #[test]
     fn test_fnm_environment_json_sets_multishell_path_before_inherited_path() {
