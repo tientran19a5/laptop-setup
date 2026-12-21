@@ -827,6 +827,7 @@ pub fn install_app_async(
         let supports_custom_dir = match spec.installer_kind {
             InstallerKind::Msix => false,
             InstallerKind::WixMsi { location_prop } => !location_prop.trim().is_empty(),
+            InstallerKind::CustomExe { .. } => false,
             _ => true,
         };
         let dir_hint = if supports_custom_dir {
@@ -838,7 +839,7 @@ pub fn install_app_async(
             let _ = fs::create_dir_all(dir);
         }
 
-        // Attempt 1: Winget (pinned to `--source winget --force`)
+        // Attempt 1: Winget (pinned to `--source winget --silent --force`)
         if let Some(wg_ver) = check_winget_version() {
             bus.push(WorkerEvent::WingetStatus(Some(wg_ver)));
             bus.push(WorkerEvent::StatusUpdated {
@@ -864,6 +865,7 @@ pub fn install_app_async(
                 "--accept-package-agreements".to_string(),
                 "--accept-source-agreements".to_string(),
                 "--disable-interactivity".to_string(),
+                "--silent".to_string(),
                 "--force".to_string(),
             ];
 
@@ -891,6 +893,12 @@ pub fn install_app_async(
                     }
                 }
                 InstallerKind::Msix => {}
+                InstallerKind::CustomExe { winget_override, .. } => {
+                    if let Some(override_args) = winget_override {
+                        wg_args.push("--override".to_string());
+                        wg_args.push(override_args.to_string());
+                    }
+                }
             }
 
             let spawned = Command::new("winget")
@@ -1057,6 +1065,10 @@ pub fn install_app_async(
                     .creation_flags(CREATE_NO_WINDOW)
                     .output()
             }
+            InstallerKind::CustomExe { direct_args, .. } => Command::new(&temp_path)
+                .args(direct_args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output(),
         };
 
         let _ = fs::remove_file(&temp_path);
@@ -1216,6 +1228,14 @@ pub fn augment_silent_uninstall_args(spec: &AppSpec, exe: &str, existing_args: &
         .split_whitespace()
         .map(str::to_string)
         .collect();
+
+    if spec.id == "docker-desktop" {
+        let mut out = tokens;
+        if !out.iter().any(|token| token.eq_ignore_ascii_case("--quiet")) {
+            out.push("--quiet".to_string());
+        }
+        return out.join(" ");
+    }
 
     if fname.starts_with("unins0") || matches!(spec.installer_kind, InstallerKind::InnoSetup { .. })
     {

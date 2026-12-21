@@ -1026,6 +1026,7 @@ impl AppController {
                 custom_dir: &item.custom_dir,
                 is_msix: matches!(item.spec.installer_kind, InstallerKind::Msix),
                 custom_dir_supported: !matches!(item.spec.installer_kind, InstallerKind::Msix)
+                    && !matches!(item.spec.installer_kind, InstallerKind::CustomExe { .. })
                     && !matches!(
                         item.spec.installer_kind,
                         InstallerKind::WixMsi { location_prop } if location_prop.trim().is_empty()
