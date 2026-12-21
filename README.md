@@ -8,7 +8,7 @@ Standalone Windows utility (`~1.2 MB` single `.exe`) for inspecting installed so
 
 ## Download
 
-**[Download `LaptopSetup-v0.4.36-win-x64.exe` (Windows 10 / 11 • 64-bit)](../../raw/main/release/LaptopSetup-v0.4.36-win-x64.exe)** · **[All GitHub Releases](../../releases)**
+**[Download `LaptopSetup-v0.4.37-win-x64.exe` (Windows 10 / 11 • 64-bit)](../../raw/main/release/LaptopSetup-v0.4.37-win-x64.exe)** · **[All GitHub Releases](../../releases)**
 
 Download and run the installer on Windows 10/11 (x64) to choose your destination folder, create Desktop & Start Menu shortcuts, and launch **Laptop Setup**. No external runtime required (if Edge WebView2 is missing on a stripped Windows 10 image, the binary offers an automatic bootstrapper prompt).
 
@@ -63,7 +63,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 
 ## Repository Structure
 
-- `release/LaptopSetup-v0.4.36-win-x64.exe` — Versioned Windows x64 Setup installer (`release/laptop-setup.exe` synced for legacy self-update).
+- `release/LaptopSetup-v0.4.37-win-x64.exe` — Versioned Windows x64 Setup installer (`release/laptop-setup.exe` synced for legacy self-update).
 - `setup-tool/` — Rust source (`tao` + `wry` WebView2 frontend, Win32 FFI detection/self-update backend).
 - `.github/workflows/release.yml` — Automated Windows x64 build, SignPath signing, and GitHub Release pipeline.
 - `settings.json`, `custom.css` — Personal Visual Studio Code configuration and styling.
@@ -78,7 +78,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 ```powershell
 cargo test --manifest-path setup-tool/Cargo.toml
 cargo build --release --manifest-path setup-tool/Cargo.toml
-Copy-Item setup-tool\target\release\laptop-setup.exe release\LaptopSetup-v0.4.36-win-x64.exe -Force
+Copy-Item setup-tool\target\release\laptop-setup.exe release\LaptopSetup-v0.4.37-win-x64.exe -Force
 Copy-Item setup-tool\target\release\laptop-setup.exe release\laptop-setup.exe -Force
 ```
 
