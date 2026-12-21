@@ -109,6 +109,15 @@ impl EventBus {
     }
 }
 
+fn spawn_os_worker<F>(worker: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    if !cfg!(test) {
+        let _ = std::thread::spawn(worker);
+    }
+}
+
 pub fn sanitize_custom_dir(raw: &str) -> Result<Option<String>, String> {
     let trimmed = raw
         .trim()
@@ -778,7 +787,7 @@ pub fn install_app_async(
     terminal_dir_cfg: Option<(String, String, String)>,
     bus: EventBus,
 ) {
-    std::thread::spawn(move || {
+    spawn_os_worker(move || {
         let _busy = BusyGuard::new();
         let (effective_dir_raw, was_reset) = resolve_effective_install_dir(
             spec,
@@ -1512,7 +1521,7 @@ pub fn uninstall_app_async(
     install_dir_hint: Option<String>,
     bus: EventBus,
 ) {
-    std::thread::spawn(move || {
+    spawn_os_worker(move || {
         let _busy = BusyGuard::new();
         let dir_hint = install_dir_hint
             .as_deref()
@@ -2212,6 +2221,47 @@ fn clean_progress_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_uninstall_async_is_noop_in_tests() {
+        static MISSING_APP: AppSpec = AppSpec {
+            id: "hermes-test-missing-app",
+            name: "Hermes Test Missing App",
+            icon_svg: "",
+            publisher: "",
+            category: "",
+            category_en: "",
+            description: "",
+            description_en: "",
+            winget_id: "",
+            default_custom_dir: "",
+            folder_leaf_name: "hermes-test-missing-app",
+            uninstall_reg_subkeys: &[],
+            uninstall_name_prefixes: &[],
+            appx_package_prefixes: &[],
+            standard_dirs: &[],
+            exe_rel_path: "hermes-test-missing-app.exe",
+            cli_shim_rel_paths: &[],
+            cli_cmd: "",
+            package_json_rel_path: None,
+            dist_info_pkg: None,
+            github_latest_asset: None,
+            direct_download_urls: &[],
+            installer_filename: "",
+            installer_kind: InstallerKind::Nsis,
+        };
+
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+        let bus = EventBus::with_waker(move || {
+            let _ = wake_tx.send(());
+        });
+        uninstall_app_async(&MISSING_APP, None, bus);
+
+        assert!(
+            wake_rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "unit tests must not launch uninstall workers"
+        );
+    }
 
     #[test]
     fn test_build_inno_args_with_custom_dir() {
