@@ -1051,6 +1051,18 @@ pub fn install_app_async(
             install_node_with_fnm(spec, node_version.as_deref(), &bus);
             return;
         }
+        if matches!(spec.installer_kind, InstallerKind::ExistingAppOnly) {
+            let error = crate::tr!(
+                "Visual Studio Installer chỉ có thể mở khi đã được cài cùng Visual Studio.",
+                "Visual Studio Installer can only be opened after it has been installed with Visual Studio."
+            );
+            bus.push(WorkerEvent::Log(format!("✖ [{}] {}", spec.name, error)));
+            bus.push(WorkerEvent::InstallFinished {
+                app_id: spec.id.to_string(),
+                status: DetectionStatus::Failed(error),
+            });
+            return;
+        }
 
         let (effective_dir_raw, was_reset) = resolve_effective_install_dir(
             spec,
@@ -1090,6 +1102,7 @@ pub fn install_app_async(
         let supports_custom_dir = match spec.installer_kind {
             InstallerKind::Msix => false,
             InstallerKind::FnmNode => false,
+            InstallerKind::ExistingAppOnly => false,
             InstallerKind::WixMsi { location_prop } => !location_prop.trim().is_empty(),
             InstallerKind::CustomExe { .. } | InstallerKind::WingetOnly => false,
             _ => true,
@@ -1104,7 +1117,12 @@ pub fn install_app_async(
         }
 
         // Attempt 1: Winget (pinned to `--source winget --silent --force`)
-        if let Some(wg_ver) = check_winget_version() {
+        let winget_version = if spec.winget_id.trim().is_empty() {
+            None
+        } else {
+            check_winget_version()
+        };
+        if let Some(wg_ver) = winget_version {
             bus.push(WorkerEvent::WingetStatus(Some(wg_ver)));
             bus.push(WorkerEvent::StatusUpdated {
                 app_id: spec.id.to_string(),
@@ -1158,6 +1176,7 @@ pub fn install_app_async(
                 }
                 InstallerKind::Msix => {}
                 InstallerKind::FnmNode => {}
+                InstallerKind::ExistingAppOnly => {}
                 InstallerKind::WingetOnly => {}
                 InstallerKind::CustomExe { winget_override, .. } => {
                     if let Some(override_args) = winget_override {
@@ -1251,7 +1270,12 @@ pub fn install_app_async(
                 bus.push(WorkerEvent::Log(message));
             }
         } else {
-            let message = if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+            let message = if spec.winget_id.trim().is_empty() {
+                crate::tr!(
+                    "ℹ Không có gói Winget cho ứng dụng này, đang dùng bộ cài chính chủ...",
+                    "ℹ No Winget package is configured; using the official installer..."
+                )
+            } else if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
                 crate::tr!(
                     "ℹ Máy chưa có Winget; ứng dụng này chỉ cài được qua Winget.",
                     "ℹ Winget is unavailable; this app can only be installed via Winget."
@@ -1370,6 +1394,7 @@ pub fn install_app_async(
                     .output()
             }
             InstallerKind::FnmNode => return,
+            InstallerKind::ExistingAppOnly => return,
             InstallerKind::CustomExe { direct_args, .. } => Command::new(&temp_path)
                 .args(direct_args)
                 .creation_flags(CREATE_NO_WINDOW)
@@ -2006,6 +2031,20 @@ pub fn uninstall_app_async(
 ) {
     spawn_os_worker(move || {
         let _busy = BusyGuard::new();
+        if matches!(spec.installer_kind, InstallerKind::ExistingAppOnly) {
+            let current = detect_app(spec, None);
+            let error = crate::tr!(
+                "Visual Studio Installer là thành phần do Visual Studio quản lý và không thể gỡ riêng tại đây.",
+                "Visual Studio Installer is managed by Visual Studio and cannot be uninstalled separately here."
+            );
+            bus.push(WorkerEvent::Log(format!("⚠ [{}] {}", spec.name, error)));
+            bus.push(WorkerEvent::UninstallFinished {
+                app_id: spec.id.to_string(),
+                status: current,
+                error: Some(error),
+            });
+            return;
+        }
         let dir_hint = install_dir_hint
             .as_deref()
             .map(str::trim)
@@ -2013,7 +2052,10 @@ pub fn uninstall_app_async(
                 !s.is_empty()
                     && !matches!(
                         spec.installer_kind,
-                        InstallerKind::Msix | InstallerKind::WingetOnly | InstallerKind::FnmNode
+                        InstallerKind::Msix
+                            | InstallerKind::WingetOnly
+                            | InstallerKind::FnmNode
+                            | InstallerKind::ExistingAppOnly
                     )
             });
 
@@ -2090,7 +2132,12 @@ pub fn uninstall_app_async(
         }
 
         // Attempt 1: Winget uninstall (no `--source winget` so local ARP/MSIX packages match)
-        if let Some(wg_ver) = check_winget_version() {
+        let winget_version = if spec.winget_id.trim().is_empty() {
+            None
+        } else {
+            check_winget_version()
+        };
+        if let Some(wg_ver) = winget_version {
             bus.push(WorkerEvent::WingetStatus(Some(wg_ver)));
             bus.push(WorkerEvent::StatusUpdated {
                 app_id: spec.id.to_string(),
@@ -2176,12 +2223,12 @@ pub fn uninstall_app_async(
                     "⚠ Winget did not finish uninstalling{}, falling back to native uninstaller...",
                     code_note
                 )));
-            } else {
-                bus.push(WorkerEvent::Log(crate::tr!(
-                    "⚠ Không gọi được Winget, chuyển sang trình gỡ cài đặt gốc...",
-                    "⚠ Could not run Winget, falling back to native uninstaller..."
-                )));
-            }
+        } else if !spec.winget_id.trim().is_empty() {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "⚠ Không gọi được Winget, chuyển sang trình gỡ cài đặt gốc...",
+                "⚠ Could not run Winget, falling back to native uninstaller..."
+            )));
+        }
         }
 
         // Attempt 2: Native Direct Uninstaller (AppX / MSI / Registry / Disk fallback + UAC)

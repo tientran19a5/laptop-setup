@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Bootstrap Studio">
+  <rect x="24" y="6" width="34" height="33" rx="5" fill="#e8429a"/>
+  <rect x="16" y="12" width="35" height="35" rx="5" fill="#9bd94a"/>
+  <rect x="7" y="20" width="38" height="37" rx="5" fill="#32c6d3"/>
+  <path d="M13 26h25v24H13z" fill="#35b4c4" opacity=".35"/>
+  <path d="M12 20h22a4 4 0 0 1 4 4v1H12z" fill="#fff" opacity=".34"/>
+</svg>

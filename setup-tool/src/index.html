@@ -388,6 +388,7 @@
       confirmUninstallAction: 'Gỡ cài đặt',
       confirmUninstallBatchAction: 'Gỡ cài đặt ({n})',
       openApp: 'Mở', openFolder: 'Mở thư mục', install: 'Cài đặt', installingBtn: 'Đang cài...', waitingBtn: 'Đang chờ',
+      openOnlyInstalled: 'Chỉ mở khi đã cài',
       pinnedLabel: 'Đã ghim', pinApp: 'Ghim ứng dụng', unpinApp: 'Bỏ ghim',
       viewSetup: 'Cài đặt ứng dụng', viewPinned: 'Mở nhanh',
       managePins: 'Chọn ứng dụng ghim', doneManagePins: 'Xong',
@@ -511,6 +512,7 @@
       confirmUninstallAction: 'Uninstall',
       confirmUninstallBatchAction: 'Uninstall ({n})',
       openApp: 'Open', openFolder: 'Open folder', install: 'Install', installingBtn: 'Installing...', waitingBtn: 'Waiting',
+      openOnlyInstalled: 'Available only when installed',
       pinnedLabel: 'Pinned', pinApp: 'Pin app', unpinApp: 'Unpin',
       viewSetup: 'App setup', viewPinned: 'Quick launch',
       managePins: 'Manage pinned apps', doneManagePins: 'Done',
@@ -963,7 +965,7 @@
 
   function syncSelectionControls() {
     const vis = visibleApps();
-    const selectableVis = vis.filter((a) => !isLockedStatus(a.status_kind));
+    const selectableVis = vis.filter((a) => !isLockedStatus(a.status_kind) && (a.installable !== false || a.uninstallable !== false));
     const chkAll = document.getElementById('chk-all');
     if (selectableVis.length === 0) {
       chkAll.checked = false;
@@ -975,7 +977,7 @@
     }
 
     const validSelected = (latestState.apps || []).filter(
-      (a) => selectedIds.has(a.app_id) && !isLockedStatus(a.status_kind)
+      (a) => selectedIds.has(a.app_id) && !isLockedStatus(a.status_kind) && a.installable !== false
     );
     const batchBtn = document.getElementById('btn-batch-install');
     batchBtn.disabled = validSelected.length === 0;
@@ -983,7 +985,7 @@
 
     const isPinnedView = activeView === 'pinned';
     const selectedInstalled = (latestState.apps || []).filter(
-      (a) => selectedIds.has(a.app_id) && a.status_kind === 'installed'
+      (a) => selectedIds.has(a.app_id) && a.status_kind === 'installed' && a.uninstallable !== false
     );
     const batchUninstBtn = document.getElementById('btn-batch-uninstall');
     batchUninstBtn.style.display = (!isPinnedView && selectedInstalled.length > 0) ? 'inline-flex' : 'none';
@@ -1335,7 +1337,7 @@
     const pinnedGrid = document.getElementById('pinned-grid');
     pinnedGrid.style.display = validPinned.length > 0 ? 'grid' : 'none';
     const pinnedGridSig = validPinned
-      .map((pa) => `${pa.app_id}:${pa.status_kind}:${pa.version || ''}`)
+      .map((pa) => `${pa.app_id}:${pa.status_kind}:${pa.version || ''}:${pa.installable !== false}`)
       .join('|') + ':' + curLang;
     if (pinnedGrid.dataset.sig !== pinnedGridSig) {
       pinnedGrid.dataset.sig = pinnedGridSig;
@@ -1344,13 +1346,17 @@
         const isReady = pa.status_kind === 'installed';
         const card = document.createElement('div');
         card.className = 'pin-card' + (isReady ? '' : ' is-missing');
-        card.setAttribute('role', 'button');
-        card.setAttribute('tabindex', '0');
+        if (isReady || pa.installable !== false) {
+          card.setAttribute('role', 'button');
+          card.setAttribute('tabindex', '0');
+        } else {
+          card.setAttribute('aria-disabled', 'true');
+        }
 
         const footHtml = isReady
           ? `<span class="ver-tag">${escapeHtml(versionLabel(pa.version || ''))}</span>
              <span class="pin-card-open">${escapeHtml(T('openApp'))} <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"></path><path d="M7 7h10v10"></path></svg></span>`
-          : `<span class="pin-card-missing">${escapeHtml(T('pinCardNotInstalled'))}</span>`;
+          : `<span class="pin-card-missing">${escapeHtml(pa.installable === false ? T('openOnlyInstalled') : T('pinCardNotInstalled'))}</span>`;
 
         card.innerHTML = `
           <div class="pin-card-top">
@@ -1367,7 +1373,7 @@
         const activateCard = () => {
           if (isReady) {
             send({ cmd: 'launch_app', app_id: pa.app_id });
-          } else {
+          } else if (pa.installable !== false) {
             activeView = 'setup';
             expandedIds.add(pa.app_id);
             renderAll();
@@ -1439,7 +1445,7 @@
       const effectiveDir = dirEl.value.trim();
 
       const chkEl = document.getElementById('chk-' + id);
-      chkEl.disabled = isLocked;
+      chkEl.disabled = isLocked || (a.installable === false && a.uninstallable === false);
       chkEl.checked = selectedIds.has(id);
 
       const hideDirPicker = a.is_msix || a.custom_dir_supported === false;
@@ -1454,9 +1460,9 @@
       document.getElementById('browse-' + id).disabled = isLocked;
       document.getElementById('default-' + id).disabled = isLocked;
       document.getElementById('openfolder-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
-      document.getElementById('reinstall-' + id).style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
+      document.getElementById('reinstall-' + id).style.display = a.status_kind === 'installed' && a.installable !== false ? 'inline-flex' : 'none';
       const uninstDrawerBtn = document.getElementById('uninstall-' + id);
-      uninstDrawerBtn.style.display = a.status_kind === 'installed' ? 'inline-flex' : 'none';
+      uninstDrawerBtn.style.display = a.status_kind === 'installed' && a.uninstallable !== false ? 'inline-flex' : 'none';
       uninstDrawerBtn.disabled = isLocked;
       if (uninstDrawerBtn.dataset.lang !== curLang) {
         uninstDrawerBtn.dataset.lang = curLang;
@@ -1642,6 +1648,8 @@
         a.step_text || '',
         pctVal === null ? '' : pctVal,
         a.error_text || '',
+        a.installable === false ? 'no-install' : 'install',
+        a.uninstallable === false ? 'no-uninstall' : 'uninstall',
         effectiveDir,
         gitSigPart,
         termSigPart,
@@ -1653,7 +1661,7 @@
         document.getElementById('name-' + id).textContent = a.name;
         document.getElementById('cat-' + id).textContent = localized(a, 'category');
         document.getElementById('desc-' + id).textContent = localized(a, 'description');
-        document.getElementById('pkg-' + id).textContent = a.winget_id;
+        document.getElementById('pkg-' + id).textContent = a.winget_id || '—';
 
         rowEl.querySelector('[data-role="lbl-ver"]').textContent = T('telVersion');
         rowEl.querySelector('[data-role="lbl-method"]').textContent = T('telMethod');
@@ -1760,7 +1768,7 @@
       }
 
       const quickWrap = document.getElementById('quick-' + id);
-      const sig = a.status_kind + ':' + curLang;
+      const sig = a.status_kind + ':' + curLang + ':' + a.installable + ':' + a.uninstallable;
       if (quickWrap.dataset.sig !== sig) {
         quickWrap.dataset.sig = sig;
         quickWrap.innerHTML = '';
@@ -1773,14 +1781,16 @@
           openBtn.onclick = () => send({ cmd: 'launch_app', app_id: id });
           quickWrap.appendChild(openBtn);
 
-          const uninstBtn = document.createElement('button');
-          uninstBtn.type = 'button';
-          uninstBtn.className = 'btn btn-danger-outline btn-icon-sm';
-          uninstBtn.title = T('uninstall');
-          uninstBtn.setAttribute('aria-label', T('uninstall'));
-          uninstBtn.innerHTML = TRASH_SVG;
-          uninstBtn.onclick = () => openUninstallModal([id]);
-          quickWrap.appendChild(uninstBtn);
+          if (a.uninstallable !== false) {
+            const uninstBtn = document.createElement('button');
+            uninstBtn.type = 'button';
+            uninstBtn.className = 'btn btn-danger-outline btn-icon-sm';
+            uninstBtn.title = T('uninstall');
+            uninstBtn.setAttribute('aria-label', T('uninstall'));
+            uninstBtn.innerHTML = TRASH_SVG;
+            uninstBtn.onclick = () => openUninstallModal([id]);
+            quickWrap.appendChild(uninstBtn);
+          }
         } else if (a.status_kind === 'uninstalling' || a.status_kind === 'queued_uninstall') {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -1791,16 +1801,18 @@
         } else {
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = 'btn btn-cobalt btn-sm';
-          btn.disabled = isBusy;
+          btn.className = a.installable === false ? 'btn btn-outline btn-sm' : 'btn btn-cobalt btn-sm';
+          btn.disabled = isBusy || a.installable === false;
           btn.textContent = a.status_kind === 'installing' ? T('installingBtn')
-            : (a.status_kind === 'queued' ? T('waitingBtn') : T('install'));
-          btn.onclick = () => {
-            const payload = { cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) };
-            if (id === 'git') Object.assign(payload, gatherGitFields());
-            if (id === 'terminal' || id === 'powershell' || id === 'starship') Object.assign(payload, gatherTerminalFields());
-            requestAppInstall(payload);
-          };
+            : (a.status_kind === 'queued' ? T('waitingBtn') : (a.installable === false ? T('openOnlyInstalled') : T('install')));
+          if (a.installable !== false) {
+            btn.onclick = () => {
+              const payload = { cmd: 'install', app_id: id, custom_dir: dirEl.value, user_edited: userEditedInputs.has(id) };
+              if (id === 'git') Object.assign(payload, gatherGitFields());
+              if (id === 'terminal' || id === 'powershell' || id === 'starship') Object.assign(payload, gatherTerminalFields());
+              requestAppInstall(payload);
+            };
+          }
           quickWrap.appendChild(btn);
         }
       }
@@ -1936,7 +1948,7 @@
 
   document.getElementById('btn-batch-uninstall').addEventListener('click', () => {
     const ids = (latestState.apps || [])
-      .filter((a) => selectedIds.has(a.app_id) && a.status_kind === 'installed')
+      .filter((a) => selectedIds.has(a.app_id) && a.status_kind === 'installed' && a.uninstallable !== false)
       .map((a) => a.app_id);
     if (ids.length > 0) openUninstallModal(ids);
   });
@@ -1944,7 +1956,7 @@
   document.getElementById('btn-batch-install').addEventListener('click', () => {
     const targets = [];
     for (const a of (latestState.apps || [])) {
-      if (selectedIds.has(a.app_id) && !isLockedStatus(a.status_kind)) {
+      if (selectedIds.has(a.app_id) && !isLockedStatus(a.status_kind) && a.installable !== false) {
         const dirEl = document.getElementById('dir-' + a.app_id);
         targets.push({ app_id: a.app_id, custom_dir: dirEl ? dirEl.value : (a.custom_dir || ''), user_edited: userEditedInputs.has(a.app_id) });
       }
@@ -1958,6 +1970,7 @@
     const check = e.currentTarget.checked;
     for (const a of visibleApps()) {
       if (isLockedStatus(a.status_kind)) continue;
+      if (a.installable === false && a.uninstallable === false) continue;
       if (check) selectedIds.add(a.app_id);
       else selectedIds.delete(a.app_id);
     }

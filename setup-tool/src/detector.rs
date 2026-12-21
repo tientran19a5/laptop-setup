@@ -383,7 +383,10 @@ fn detect_layer2_dirs(spec: &AppSpec, custom_dir_hint: Option<&str>) -> Option<D
     // on disk after removal, so an auto-filled folder hint must never count as proof of installation.
     let hint_allowed = !matches!(
         spec.installer_kind,
-        InstallerKind::Msix | InstallerKind::WingetOnly | InstallerKind::FnmNode
+        InstallerKind::Msix
+            | InstallerKind::WingetOnly
+            | InstallerKind::FnmNode
+            | InstallerKind::ExistingAppOnly
     );
     if let Some(hint) = custom_dir_hint.filter(|_| hint_allowed) {
         let trimmed = hint.trim().trim_matches('"');
