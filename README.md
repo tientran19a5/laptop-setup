@@ -4,11 +4,11 @@
   <img src="setup-tool/assets/logo/logo.png" alt="Laptop Setup logo" width="140" />
 </p>
 
-Standalone Windows utility (`~829 KB` single `.exe`) for inspecting installed software and running unattended setups on a fresh Windows installation, alongside personal workstation dotfiles.
+Standalone Windows utility (`~1.2 MB` single `.exe`) for inspecting installed software and running unattended setups on a fresh Windows installation, alongside personal workstation dotfiles.
 
 ## Download
 
-**[Download `LaptopSetup-v0.4.27-win-x64.exe` (Windows 10 / 11 • 64-bit)](../../raw/main/release/LaptopSetup-v0.4.27-win-x64.exe)** · **[All GitHub Releases](../../releases)**
+**[Download `LaptopSetup-v0.4.28-win-x64.exe` (Windows 10 / 11 • 64-bit)](../../raw/main/release/LaptopSetup-v0.4.28-win-x64.exe)** · **[All GitHub Releases](../../releases)**
 
 Download and run the installer on Windows 10/11 (x64) to choose your destination folder, create Desktop & Start Menu shortcuts, and launch **Laptop Setup**. No external runtime required (if Edge WebView2 is missing on a stripped Windows 10 image, the binary offers an automatic bootstrapper prompt).
 
@@ -30,9 +30,9 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 | **Visual Studio Code** | `Microsoft.VisualStudioCode` | Inno Setup (`.exe`) | Custom `/DIR`, `PATH` registration, `Open with Code` context menus |
 | **Anki** | `Anki.Anki` | WiX (`.msi`) | Custom `INSTALLFOLDER`, latest `-win-x64.msi` GitHub release fallback |
 | **Git** | `Git.Git` | Inno Setup (`.exe`) | Custom `/DIR`, `git config --global` (`user.name` & `user.email`) setup, latest `Git-*-64-bit.exe` GitHub release fallback |
-| **Node.js (LTS)** | `OpenJS.NodeJS.LTS` | WinGet-only MSI | Installs the official Node.js LTS runtime and npm |
+| **Node.js (LTS)** | `OpenJS.NodeJS.LTS` | WinGet-only MSI | Installs the official Node.js LTS runtime and detects fnm-managed versions |
 | **fnm (Fast Node Manager)** | `Schniz.fnm` | WinGet-only portable | Installs the Node.js version manager, supports `.nvmrc` and `.node-version`, and configures the PowerShell profile |
-| **pnpm** | `pnpm.pnpm` | WinGet-only portable | Installs the fast Node.js package manager |
+| **pnpm** | `pnpm.pnpm` | WinGet-only portable | Installs pnpm and detects standalone installs and Corepack shims |
 | **Windows Terminal** | `Microsoft.WindowsTerminal` | MSIX Bundle (`.msixbundle`) | PowerShell 7 default profile, `VSCode Dark Modern` theme, `JetBrains Mono`, custom starting folder (`%USERPROFILE%\dev`) |
 | **PowerShell 7** | `Microsoft.PowerShell` | MSIX Bundle (`.msixbundle`) | Auto-adds Starship prompt initialization to `$PROFILE` (`Microsoft.PowerShell_profile.ps1`) |
 | **Starship** | `Starship.Starship` | WiX (`.msi`) | Custom `APPLICATIONFOLDER`, latest `starship-x86_64-pc-windows-msvc.msi` GitHub release fallback |
@@ -51,7 +51,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 
 ## Repository Structure
 
-- `release/LaptopSetup-v0.4.27-win-x64.exe` — Versioned Windows x64 Setup installer (`release/laptop-setup.exe` synced for legacy self-update).
+- `release/LaptopSetup-v0.4.28-win-x64.exe` — Versioned Windows x64 Setup installer (`release/laptop-setup.exe` synced for legacy self-update).
 - `setup-tool/` — Rust source (`tao` + `wry` WebView2 frontend, Win32 FFI detection/self-update backend).
 - `.github/workflows/release.yml` — Automated Windows x64 build, SignPath signing, and GitHub Release pipeline.
 - `settings.json`, `custom.css` — Personal Visual Studio Code configuration and styling.
@@ -66,7 +66,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 ```powershell
 cargo test --manifest-path setup-tool/Cargo.toml
 cargo build --release --manifest-path setup-tool/Cargo.toml
-Copy-Item setup-tool\target\release\laptop-setup.exe release\LaptopSetup-v0.4.27-win-x64.exe -Force
+Copy-Item setup-tool\target\release\laptop-setup.exe release\LaptopSetup-v0.4.28-win-x64.exe -Force
 Copy-Item setup-tool\target\release\laptop-setup.exe release\laptop-setup.exe -Force
 ```
 

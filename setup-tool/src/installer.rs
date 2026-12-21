@@ -1,7 +1,7 @@
 use crate::catalog::{AppSpec, InstallerKind, APPS};
 use crate::detector::{
-    check_winget_version, detect_app, detect_app_with_ctx, DetectionStatus, ScanContext,
-    CREATE_NO_WINDOW,
+    check_winget_version, detect_app, detect_app_with_ctx, is_corepack_pnpm_shim,
+    is_fnm_managed_node_path, DetectionStatus, ScanContext, CREATE_NO_WINDOW,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -1587,6 +1587,148 @@ fn wait_until_uninstalled(
     status
 }
 
+fn command_error(tool: &str, output: std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let details = if !stderr.is_empty() { stderr } else { stdout };
+    if details.is_empty() {
+        format!("{} exited with code {:?}", tool, output.status.code())
+    } else {
+        format!("{}: {}", tool, details)
+    }
+}
+
+fn uninstall_fnm_node_version(version: &str) -> Result<(), String> {
+    let fnm_exe = APPS
+        .iter()
+        .find(|spec| spec.id == "fnm")
+        .and_then(|spec| match detect_app(spec, None) {
+            DetectionStatus::Installed { exe_path, .. } if Path::new(&exe_path).is_file() => {
+                Some(PathBuf::from(exe_path))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| PathBuf::from("fnm.exe"));
+    let output = Command::new(fnm_exe)
+        .args(["uninstall", version])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|err| format!("Could not run fnm: {}", err))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(command_error("fnm uninstall", output))
+    }
+}
+
+fn corepack_pnpm_dirs(exe_path: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = exe_path.parent() {
+        candidates.push(dir.to_path_buf());
+        if let Ok(node_path) = std::fs::canonicalize(dir.join("node.exe")) {
+            if let Some(node_dir) = node_path.parent() {
+                candidates.push(node_dir.to_path_buf());
+            }
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let alias_dir = PathBuf::from(appdata).join("fnm").join("aliases").join("default");
+        candidates.push(alias_dir.clone());
+        if let Ok(node_path) = std::fs::canonicalize(alias_dir.join("node.exe")) {
+            if let Some(node_dir) = node_path.parent() {
+                candidates.push(node_dir.to_path_buf());
+            }
+        }
+    }
+
+    let mut unique = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for dir in candidates {
+        let key = dir.to_string_lossy().to_ascii_lowercase();
+        if seen.insert(key)
+            && (is_corepack_pnpm_shim(&dir.join("pnpm.cmd"))
+                || is_corepack_pnpm_shim(&dir.join("pnpm.ps1")))
+            && dir.join("corepack.cmd").is_file()
+        {
+            unique.push(dir);
+        }
+    }
+    unique
+}
+
+fn uninstall_corepack_pnpm(exe_path: &Path) -> Result<(), String> {
+    let dirs = corepack_pnpm_dirs(exe_path);
+    if dirs.is_empty() {
+        return Err("Could not find a Corepack install directory for the pnpm shim".into());
+    }
+    for dir in dirs {
+        let corepack_cmd = dir.join("corepack.cmd");
+        let output = Command::new("cmd.exe")
+            .arg("/C")
+            .arg(&corepack_cmd)
+            .arg("disable")
+            .arg("--install-directory")
+            .arg(&dir)
+            .arg("pnpm")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| format!("Could not run Corepack: {}", err))?;
+        if !output.status.success() {
+            return Err(command_error("corepack disable pnpm", output));
+        }
+    }
+    Ok(())
+}
+
+fn complete_custom_uninstall(
+    spec: &'static AppSpec,
+    dir_hint: Option<&str>,
+    bus: &EventBus,
+    method: &str,
+    result: Result<(), String>,
+) {
+    let verified = if result.is_ok() {
+        wait_until_uninstalled(spec, dir_hint, 4500)
+    } else {
+        detect_app(spec, dir_hint)
+    };
+    if !verified.is_installed() {
+        finalize_post_uninstall(spec, bus);
+        bus.push(WorkerEvent::Log(crate::tr!(
+            "✔ Đã gỡ cài đặt {} qua {}.",
+            "✔ Uninstalled {} via {}.",
+            spec.name,
+            method
+        )));
+        bus.push(WorkerEvent::UninstallFinished {
+            app_id: spec.id.to_string(),
+            status: DetectionStatus::NotInstalled,
+            error: None,
+        });
+        return;
+    }
+
+    let error = match result {
+        Err(error) => error,
+        Ok(()) => format!(
+            "{} is still detected after the uninstall command",
+            spec.name
+        ),
+    };
+    bus.push(WorkerEvent::Log(crate::tr!(
+        "⚠ Chưa gỡ được {} qua {}: {}",
+        "⚠ Could not uninstall {} via {}: {}",
+        spec.name,
+        method,
+        error
+    )));
+    bus.push(WorkerEvent::UninstallFinished {
+        app_id: spec.id.to_string(),
+        status: verified,
+        error: Some(error),
+    });
+}
+
 fn finalize_post_uninstall(spec: &AppSpec, bus: &EventBus) {
     if spec.id == "steam" {
         crate::win32::clean_stale_steam_hkcu_path();
@@ -1648,6 +1790,58 @@ pub fn uninstall_app_async(
                 error: None,
             });
             return;
+        }
+
+        if spec.id == "nodejs" {
+            if let DetectionStatus::Installed {
+                version, exe_path, ..
+            } = &current
+            {
+                if is_fnm_managed_node_path(Path::new(exe_path)) {
+                    bus.push(WorkerEvent::StatusUpdated {
+                        app_id: spec.id.to_string(),
+                        status: DetectionStatus::Uninstalling {
+                            step: crate::tr!(
+                                "Đang gỡ phiên bản Node.js qua fnm...",
+                                "Uninstalling the Node.js version via fnm..."
+                            ),
+                            percent: None,
+                        },
+                    });
+                    bus.push(WorkerEvent::Log(crate::tr!(
+                        "▶ Đang gỡ Node.js {} qua fnm...",
+                        "▶ Uninstalling Node.js {} via fnm...",
+                        version
+                    )));
+                    let result = uninstall_fnm_node_version(version);
+                    complete_custom_uninstall(spec, dir_hint, &bus, "fnm", result);
+                    return;
+                }
+            }
+        }
+
+        if spec.id == "pnpm" {
+            if let DetectionStatus::Installed { exe_path, .. } = &current {
+                if is_corepack_pnpm_shim(Path::new(exe_path)) {
+                    bus.push(WorkerEvent::StatusUpdated {
+                        app_id: spec.id.to_string(),
+                        status: DetectionStatus::Uninstalling {
+                            step: crate::tr!(
+                                "Đang gỡ shim pnpm của Corepack...",
+                                "Uninstalling the Corepack pnpm shim..."
+                            ),
+                            percent: None,
+                        },
+                    });
+                    bus.push(WorkerEvent::Log(crate::tr!(
+                        "▶ Đang gỡ shim pnpm qua Corepack...",
+                        "▶ Uninstalling the pnpm shim via Corepack..."
+                    )));
+                    let result = uninstall_corepack_pnpm(Path::new(exe_path));
+                    complete_custom_uninstall(spec, dir_hint, &bus, "Corepack", result);
+                    return;
+                }
+            }
         }
 
         // Attempt 1: Winget uninstall (no `--source winget` so local ARP/MSIX packages match)

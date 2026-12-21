@@ -416,17 +416,33 @@ fn detect_layer2_dirs(spec: &AppSpec, custom_dir_hint: Option<&str>) -> Option<D
     None
 }
 
-fn is_fnm_managed_node_path(path: &Path) -> bool {
+pub(crate) fn is_fnm_managed_node_path(path: &Path) -> bool {
     let normalized = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
     normalized.contains("\\fnm_multishells\\")
         || normalized.contains("\\fnm\\node-versions\\")
+        || normalized.contains("\\fnm\\aliases\\default\\")
+}
+
+pub(crate) fn is_corepack_pnpm_shim(path: &Path) -> bool {
+    let is_script = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("ps1"))
+        .unwrap_or(false);
+    if !is_script {
+        return false;
+    }
+
+    fs::read_to_string(path)
+        .map(|contents| {
+            let contents = contents.to_ascii_lowercase();
+            contents.contains("corepack") && contents.contains("pnpm")
+        })
+        .unwrap_or(false)
 }
 
 fn detect_layer3_path(spec: &AppSpec, path_dirs: &[PathBuf]) -> Option<DetectionStatus> {
     for p in path_dirs {
-        if spec.id == "nodejs" && is_fnm_managed_node_path(p) {
-            continue;
-        }
         let root_candidate = if p
             .file_name()
             .and_then(|n| n.to_str())
@@ -445,7 +461,9 @@ fn detect_layer3_path(spec: &AppSpec, path_dirs: &[PathBuf]) -> Option<Detection
             .unwrap_or(false);
 
         let has_cli = !spec.cli_shim_rel_paths.is_empty()
-            && (p.join(spec.cli_cmd).is_file() || p.join(spec.exe_rel_path).is_file());
+            && (spec.cli_shim_rel_paths.iter().any(|rel| p.join(rel).is_file())
+                || p.join(spec.cli_cmd).is_file()
+                || p.join(spec.exe_rel_path).is_file());
         let has_exe_in_path = p.join(spec.exe_rel_path).is_file();
 
         if has_cli || has_exe_in_path || is_matching_folder {
@@ -705,5 +723,76 @@ mod tests {
             Some("2.56.1.windows.2".to_string())
         );
         assert_eq!(parse_cli_version_line("no version here"), None);
+    }
+
+    #[test]
+    fn test_detects_fnm_managed_node_from_path() {
+        let tmp = std::env::temp_dir()
+            .join(format!("laptop-setup-fnm-node-{}", std::process::id()))
+            .join("fnm_multishells")
+            .join("test-session");
+        let _ = fs::remove_dir_all(tmp.parent().unwrap().parent().unwrap());
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join("node.exe"), b"MZ").unwrap();
+
+        let spec = crate::catalog::APPS
+            .iter()
+            .find(|spec| spec.id == "nodejs")
+            .expect("Node.js App must exist in the catalog");
+        let detected = detect_layer3_path(spec, &[tmp.clone()]);
+        assert!(is_fnm_managed_node_path(&tmp));
+        assert!(is_fnm_managed_node_path(Path::new(
+            r"C:\Users\test\AppData\Roaming\fnm\aliases\default\node.exe"
+        )));
+        assert!(matches!(
+            detected,
+            Some(DetectionStatus::Installed { method, .. }) if method == "path"
+        ));
+        let _ = fs::remove_dir_all(tmp.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn test_detects_pnpm_cmd_shim_from_path() {
+        let tmp = std::env::temp_dir().join(format!(
+            "laptop-setup-corepack-pnpm-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let shim = tmp.join("pnpm.cmd");
+        fs::write(&shim, "@echo off\r\necho 12.26.0\r\n").unwrap();
+
+        let spec = crate::catalog::APPS
+            .iter()
+            .find(|spec| spec.id == "pnpm")
+            .expect("pnpm App must exist in the catalog");
+        let detected = detect_layer3_path(spec, &[tmp.clone()]);
+        assert!(matches!(
+            detected,
+            Some(DetectionStatus::Installed { version, exe_path, .. })
+                if version == "12.26.0" && exe_path.ends_with("pnpm.cmd")
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_identifies_corepack_pnpm_shims() {
+        let tmp = std::env::temp_dir().join(format!(
+            "laptop-setup-corepack-shim-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let cmd = tmp.join("pnpm.cmd");
+        let ps1 = tmp.join("pnpm.ps1");
+        let standalone = tmp.join("pnpm-standalone.cmd");
+        fs::write(&cmd, "@node %~dp0\\node_modules\\corepack\\dist\\pnpm.js %*\r\n").unwrap();
+        fs::write(&ps1, "node $PSScriptRoot/node_modules/corepack/dist/pnpm.js @args\n").unwrap();
+        fs::write(&standalone, "@node .\\pnpm.cjs %*\r\n").unwrap();
+
+        assert!(is_corepack_pnpm_shim(&cmd));
+        assert!(is_corepack_pnpm_shim(&ps1));
+        assert!(!is_corepack_pnpm_shim(&standalone));
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
