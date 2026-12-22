@@ -205,6 +205,66 @@ pub fn build_inno_args(custom_dir: Option<&str>, merge_tasks: &str) -> (Vec<Stri
     (direct_args, override_parts.join(" "))
 }
 
+/// Builds the `winget install` argument list for the given `AppSpec` and optional custom directory.
+pub fn build_winget_install_args(spec: &AppSpec, dir_hint: Option<&str>) -> Vec<String> {
+    let mut wg_args = vec![
+        "install".to_string(),
+        "--id".to_string(),
+        spec.winget_id.to_string(),
+        "-e".to_string(),
+        "--source".to_string(),
+        "winget".to_string(),
+        "--accept-package-agreements".to_string(),
+        "--accept-source-agreements".to_string(),
+        "--disable-interactivity".to_string(),
+        "--silent".to_string(),
+        "--force".to_string(),
+    ];
+
+    match spec.installer_kind {
+        InstallerKind::InnoSetup { merge_tasks } => {
+            let (_, winget_override) = build_inno_args(dir_hint, merge_tasks);
+            if !winget_override.is_empty() {
+                wg_args.push("--override".to_string());
+                wg_args.push(winget_override);
+            }
+        }
+        InstallerKind::WixMsi { location_prop } => {
+            if !location_prop.trim().is_empty() {
+                if let Some(dir) = dir_hint {
+                    wg_args.push("--location".to_string());
+                    wg_args.push(dir.to_string());
+                }
+            }
+        }
+        InstallerKind::Nsis => {
+            if dir_hint.is_some() {
+                let (winget_override, _) = build_nsis_args(dir_hint);
+                wg_args.push("--override".to_string());
+                wg_args.push(winget_override);
+            }
+        }
+        InstallerKind::Msix => {}
+        InstallerKind::FnmNode => {}
+        InstallerKind::InteractiveExe => {}
+        InstallerKind::WingetWithLocation => {
+            if let Some(dir) = dir_hint {
+                wg_args.push("--location".to_string());
+                wg_args.push(dir.to_string());
+            }
+        }
+        InstallerKind::WingetOnly => {}
+        InstallerKind::CustomExe { winget_override, .. } => {
+            if let Some(override_args) = winget_override {
+                wg_args.push("--override".to_string());
+                wg_args.push(override_args.to_string());
+            }
+        }
+    }
+
+    wg_args
+}
+
 /// Builds `msiexec.exe` raw command-line tokens so paths with spaces are quoted properly (`PROP="C:\Path"`).
 pub fn build_msi_raw_args(
     msi_path: &Path,
@@ -1176,54 +1236,7 @@ pub fn install_app_async(
                 spec.name, spec.winget_id
             )));
 
-            let mut wg_args = vec![
-                "install".to_string(),
-                "--id".to_string(),
-                spec.winget_id.to_string(),
-                "-e".to_string(),
-                "--source".to_string(),
-                "winget".to_string(),
-                "--accept-package-agreements".to_string(),
-                "--accept-source-agreements".to_string(),
-                "--disable-interactivity".to_string(),
-                "--silent".to_string(),
-                "--force".to_string(),
-            ];
-
-            match spec.installer_kind {
-                InstallerKind::InnoSetup { merge_tasks } => {
-                    let (_, winget_override) = build_inno_args(dir_hint, merge_tasks);
-                    if !winget_override.is_empty() {
-                        wg_args.push("--override".to_string());
-                        wg_args.push(winget_override);
-                    }
-                }
-                InstallerKind::WixMsi { location_prop } => {
-                    if !location_prop.trim().is_empty() {
-                        if let Some(dir) = dir_hint {
-                            wg_args.push("--location".to_string());
-                            wg_args.push(dir.to_string());
-                        }
-                    }
-                }
-                InstallerKind::Nsis => {
-                    if dir_hint.is_some() {
-                        let (winget_override, _) = build_nsis_args(dir_hint);
-                        wg_args.push("--override".to_string());
-                        wg_args.push(winget_override);
-                    }
-                }
-                InstallerKind::Msix => {}
-                InstallerKind::FnmNode => {}
-                InstallerKind::InteractiveExe => {}
-                InstallerKind::WingetOnly => {}
-                InstallerKind::CustomExe { winget_override, .. } => {
-                    if let Some(override_args) = winget_override {
-                        wg_args.push("--override".to_string());
-                        wg_args.push(override_args.to_string());
-                    }
-                }
-            }
+            let wg_args = build_winget_install_args(spec, dir_hint);
 
             let spawned = Command::new("winget")
                 .args(&wg_args)
@@ -1281,7 +1294,10 @@ pub fn install_app_async(
                 let code_note = exit_code
                     .map(|c| crate::tr!(" (mã thoát: 0x{:X})", " (exit code: 0x{:X})", c as u32))
                     .unwrap_or_default();
-                if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+                if matches!(
+                    spec.installer_kind,
+                    InstallerKind::WingetOnly | InstallerKind::WingetWithLocation
+                ) {
                     bus.push(WorkerEvent::Log(crate::tr!(
                         "⚠ Winget chưa hoàn tất{}; ứng dụng này không có bộ cài dự phòng.",
                         "⚠ Winget did not finish{}; this app has no installer fallback.",
@@ -1295,7 +1311,10 @@ pub fn install_app_async(
                     )));
                 }
             } else {
-                let message = if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+                let message = if matches!(
+                    spec.installer_kind,
+                    InstallerKind::WingetOnly | InstallerKind::WingetWithLocation
+                ) {
                     crate::tr!(
                         "⚠ Không gọi được Winget; ứng dụng này chỉ cài được qua Winget.",
                         "⚠ Could not run Winget; this app can only be installed via Winget."
@@ -1314,7 +1333,10 @@ pub fn install_app_async(
                     "ℹ Không có gói Winget cho ứng dụng này, đang dùng bộ cài chính chủ...",
                     "ℹ No Winget package is configured; using the official installer..."
                 )
-            } else if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+            } else if matches!(
+                spec.installer_kind,
+                InstallerKind::WingetOnly | InstallerKind::WingetWithLocation
+            ) {
                 crate::tr!(
                     "ℹ Máy chưa có Winget; ứng dụng này chỉ cài được qua Winget.",
                     "ℹ Winget is unavailable; this app can only be installed via Winget."
@@ -1348,7 +1370,10 @@ pub fn install_app_async(
             }
         }
 
-        if matches!(spec.installer_kind, InstallerKind::WingetOnly) {
+        if matches!(
+            spec.installer_kind,
+            InstallerKind::WingetOnly | InstallerKind::WingetWithLocation
+        ) {
             let msg = crate::tr!(
                 "Không thể cài đặt qua Winget; ứng dụng này không có bộ cài dự phòng.",
                 "Could not install via Winget; this app has no installer fallback."
@@ -1463,6 +1488,7 @@ pub fn install_app_async(
             InstallerKind::InteractiveExe => {
                 run_exe_installer_with_uac_fallback(&temp_path, &[], spec.name, &bus, true)
             }
+            InstallerKind::WingetWithLocation => return,
             InstallerKind::WingetOnly => return,
         };
 
@@ -3431,5 +3457,35 @@ mod tests {
                 is_hklm: true,
             }]
         );
+    }
+
+    #[test]
+    fn test_build_winget_install_args_location_support() {
+        let target = r"C:\Installers\TestApp";
+
+        for id in ["winrar", "qbittorrent", "telegram", "crystaldiskinfo", "vlc"] {
+            let spec = APPS.iter().find(|a| a.id == id).unwrap();
+            let with_loc = build_winget_install_args(spec, Some(target));
+            let pos = with_loc
+                .iter()
+                .position(|arg| arg == "--location")
+                .unwrap_or_else(|| panic!("expected --location for {id}"));
+            assert_eq!(with_loc.get(pos + 1).map(String::as_str), Some(target));
+
+            let without_loc = build_winget_install_args(spec, None);
+            assert!(
+                !without_loc.iter().any(|arg| arg == "--location"),
+                "did not expect --location for {id} when dir_hint is None"
+            );
+        }
+
+        for id in ["foxit-pdf-reader", "zalo", "google-drive"] {
+            let spec = APPS.iter().find(|a| a.id == id).unwrap();
+            let args = build_winget_install_args(spec, Some(target));
+            assert!(
+                !args.iter().any(|arg| arg == "--location"),
+                "did not expect --location for WingetOnly app {id}"
+            );
+        }
     }
 }

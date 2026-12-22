@@ -2435,4 +2435,37 @@ mod tests {
         assert!(!ctrl.toggle_pin("vscode"));
         assert_eq!(ctrl.pinned_apps, vec!["terminal".to_string()]);
     }
+
+    #[test]
+    fn test_custom_dir_supported_flags_in_dashboard_payload() {
+        let bus = EventBus::new();
+        let ctrl = AppController::new(APPS, bus, "en", "dark", None);
+        let payload: serde_json::Value =
+            serde_json::from_str(&ctrl.to_json()).expect("valid dashboard json");
+        let apps = payload["apps"].as_array().expect("apps array");
+
+        let is_supported = |id: &str| {
+            apps.iter()
+                .find(|a| a["app_id"] == id)
+                .and_then(|a| a["custom_dir_supported"].as_bool())
+                .unwrap_or_else(|| panic!("missing app_id {id}"))
+        };
+
+        for id in ["winrar", "qbittorrent", "telegram", "crystaldiskinfo", "vlc"] {
+            assert!(is_supported(id), "expected custom_dir_supported=true for {id}");
+        }
+        for id in [
+            "foxit-pdf-reader",
+            "zalo",
+            "google-drive",
+            "mumuplayer",
+            "fnm",
+            "pnpm",
+        ] {
+            assert!(
+                !is_supported(id),
+                "expected custom_dir_supported=false for {id}"
+            );
+        }
+    }
 }
