@@ -329,16 +329,127 @@ fn fetch_live_main_commit_sha() -> Option<String> {
     None
 }
 
-/// Starts a lightweight background watcher that polls Git `refs/heads/main` (~180 bytes, zero API rate limit)
-/// every 30 seconds so already-open windows display new updates automatically without clicking Rescan.
+/// Pure-Rust SHA-256 (FIPS 180-4) hex digest for verifying GitHub Release assets against `SHA256SUMS.txt`.
+pub fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4, 0xab1c_5ed5,
+        0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174,
+        0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
+        0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967,
+        0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85,
+        0xa2bf_e8a1, 0xa81a_664b, 0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
+        0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
+        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a,
+        0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
+    ];
+
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut padded = Vec::with_capacity(data.len() + 72);
+    padded.extend_from_slice(data);
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.as_chunks::<64>().0 {
+        let mut w = [0u32; 64];
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut hex = String::with_capacity(64);
+    for word in h {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{:08x}", word);
+    }
+    hex
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateChecksum {
+    Sha256(String),
+    GitBlobSha1(String),
+}
+
+/// Parses a `SHA256SUMS.txt` file (`<64-hex>  <filename>`) into lowercase `filename -> sha256`.
+pub fn parse_sha256sums(text: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(hash), Some(raw_name)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            let clean_name = raw_name.trim_start_matches('*').to_ascii_lowercase();
+            if !clean_name.is_empty() {
+                map.insert(clean_name, hash.to_ascii_lowercase());
+            }
+        }
+    }
+    map
+}
+
+pub fn update_poll_interval(window_visible: bool) -> Duration {
+    if window_visible {
+        Duration::from_secs(60)
+    } else {
+        Duration::from_secs(600)
+    }
+}
+
+/// Starts a lightweight background watcher that polls Git `refs/heads/main` (~180 bytes, zero API rate limit),
+/// slowing down automatically when hidden in the system tray.
 pub fn start_background_update_watcher(bus: EventBus) {
     if WATCHER_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
     std::thread::spawn(move || {
+        let mut last_poll = Instant::now();
         loop {
-            std::thread::sleep(Duration::from_secs(30));
-            check_self_update_internal(&bus, false);
+            std::thread::sleep(Duration::from_secs(5));
+            let interval = update_poll_interval(crate::installer::is_window_visible());
+            if last_poll.elapsed() >= interval {
+                last_poll = Instant::now();
+                check_self_update_internal(&bus, false);
+            }
         }
     });
 }
@@ -474,21 +585,97 @@ fn check_self_update_internal(bus: &EventBus, force: bool) {
     }
 }
 
-pub fn verify_update_binary_bytes(bytes: &[u8], expected_sha: Option<&str>) -> bool {
+fn fetch_release_sha256sums(version: &str) -> HashMap<String, String> {
+    let tag = version.trim().trim_start_matches('v');
+    for &slug in REPO_SLUGS {
+        let url = format!(
+            "https://github.com/{}/releases/download/v{}/SHA256SUMS.txt",
+            slug, tag
+        );
+        if let Some(txt) = fetch_text_with_curl(&url) {
+            let map = parse_sha256sums(&txt);
+            if !map.is_empty() {
+                return map;
+            }
+        }
+    }
+    HashMap::new()
+}
+
+pub fn build_update_candidates(
+    remote_ver: Option<&str>,
+    git_ref: &str,
+    release_sha256s: &HashMap<String, String>,
+    repo_dir_sha1s: &HashMap<String, String>,
+) -> Vec<(String, Option<UpdateChecksum>)> {
+    let mut candidates = Vec::new();
+    let fallback_sha1 = repo_dir_sha1s
+        .get("laptop-setup.exe")
+        .cloned()
+        .map(UpdateChecksum::GitBlobSha1);
+
+    // Priority 1: GitHub Releases + SHA-256 verification
+    if let Some(rv) = remote_ver.map(|v| v.trim().trim_start_matches('v')).filter(|v| !v.is_empty())
+    {
+        let asset_name = format!("LaptopSetup-v{}-win-x64.exe", rv);
+        let sha256 = release_sha256s
+            .get(&asset_name.to_ascii_lowercase())
+            .cloned()
+            .map(UpdateChecksum::Sha256);
+        for &slug in REPO_SLUGS {
+            candidates.push((
+                format!(
+                    "https://github.com/{}/releases/download/v{}/{}",
+                    slug, rv, asset_name
+                ),
+                sha256.clone(),
+            ));
+        }
+    }
+
+    // Priority 2: Legacy raw `release/laptop-setup.exe` fallback + Git blob SHA-1 verification
+    for &slug in REPO_SLUGS {
+        candidates.push((
+            format!(
+                "https://raw.githubusercontent.com/{}/{}/release/laptop-setup.exe",
+                slug, git_ref
+            ),
+            fallback_sha1.clone(),
+        ));
+        candidates.push((
+            format!(
+                "https://github.com/{}/raw/{}/release/laptop-setup.exe",
+                slug, git_ref
+            ),
+            fallback_sha1.clone(),
+        ));
+    }
+
+    candidates
+}
+
+pub fn verify_update_binary_checksum(bytes: &[u8], expected: Option<&UpdateChecksum>) -> bool {
     if bytes.len() <= 200_000 || !bytes.starts_with(b"MZ") {
         return false;
     }
-    if let Some(expected) = expected_sha {
-        return git_blob_sha1_hex(bytes).eq_ignore_ascii_case(expected);
+    match expected {
+        Some(UpdateChecksum::Sha256(h)) => sha256_hex(bytes).eq_ignore_ascii_case(h),
+        Some(UpdateChecksum::GitBlobSha1(h)) => git_blob_sha1_hex(bytes).eq_ignore_ascii_case(h),
+        None => true,
     }
-    true
 }
 
-fn verify_update_binary(path: &Path, expected_sha: Option<&str>) -> bool {
+#[cfg(test)]
+pub fn verify_update_binary_bytes(bytes: &[u8], expected_sha: Option<&str>) -> bool {
+    let checksum = expected_sha.map(|s| UpdateChecksum::GitBlobSha1(s.to_string()));
+    verify_update_binary_checksum(bytes, checksum.as_ref())
+}
+
+fn verify_update_binary(path: &Path, expected: Option<&UpdateChecksum>) -> bool {
     let Ok(bytes) = fs::read(path) else {
         return false;
     };
-    verify_update_binary_bytes(&bytes, expected_sha)
+    verify_update_binary_checksum(&bytes, expected)
 }
 
 /// Atomically swaps `source_new` into `target_exe` (safe across drives and when `.old` is locked).
@@ -644,11 +831,10 @@ pub fn perform_self_update_async(bus: EventBus) {
             .unwrap_or_else(|| "main".to_string());
 
         let release_shas = fetch_release_dir_shas(&git_ref);
-        let fallback_sha = release_shas.get("laptop-setup.exe").cloned();
         let temp_str = temp_new.to_string_lossy().to_string();
         let mut downloaded = false;
 
-        // Download using immutable commit SHA first (0s CDN cache lag, 0 API rate limit), then branch raw fallback
+        // Resolve latest version from Cargo.toml at immutable commit SHA
         let mut remote_ver_opt = None;
         for &slug in REPO_SLUGS {
             let cargo_url = format!(
@@ -663,37 +849,16 @@ pub fn perform_self_update_async(bus: EventBus) {
             }
         }
 
-        let mut candidates: Vec<(String, Option<String>)> = Vec::new();
-        for &slug in REPO_SLUGS {
-            if let Some(ref rv) = remote_ver_opt {
-                let asset_name = format!("LaptopSetup-v{}-win-x64.exe", rv);
-                let sha = release_shas
-                    .get(&asset_name.to_ascii_lowercase())
-                    .cloned()
-                    .or_else(|| fallback_sha.clone());
-                candidates.push((
-                    format!(
-                        "https://raw.githubusercontent.com/{}/{}/release/{}",
-                        slug, git_ref, asset_name
-                    ),
-                    sha,
-                ));
-            }
-            candidates.push((
-                format!(
-                    "https://raw.githubusercontent.com/{}/{}/release/laptop-setup.exe",
-                    slug, git_ref
-                ),
-                fallback_sha.clone(),
-            ));
-            candidates.push((
-                format!(
-                    "https://github.com/{}/raw/{}/release/laptop-setup.exe",
-                    slug, git_ref
-                ),
-                fallback_sha.clone(),
-            ));
-        }
+        let release_sha256s = remote_ver_opt
+            .as_deref()
+            .map(fetch_release_sha256sums)
+            .unwrap_or_default();
+        let candidates = build_update_candidates(
+            remote_ver_opt.as_deref(),
+            &git_ref,
+            &release_sha256s,
+            &release_shas,
+        );
 
         let mut last_net_err = String::new();
         for (url, expected_sha) in &candidates {
@@ -725,7 +890,7 @@ pub fn perform_self_update_async(bus: EventBus) {
                 .output();
 
             match out {
-                Ok(o) if o.status.success() && verify_update_binary(&temp_new, expected_sha.as_deref()) => {
+                Ok(o) if o.status.success() && verify_update_binary(&temp_new, expected_sha.as_ref()) => {
                     downloaded = true;
                     break;
                 }
@@ -755,7 +920,7 @@ pub fn perform_self_update_async(bus: EventBus) {
                     .creation_flags(CREATE_NO_WINDOW)
                     .output()
                 {
-                    if o.status.success() && verify_update_binary(&temp_new, expected_sha.as_deref()) {
+                    if o.status.success() && verify_update_binary(&temp_new, expected_sha.as_ref()) {
                         downloaded = true;
                         break;
                     }
@@ -911,5 +1076,82 @@ edition = "2021"
     fn test_should_cache_evaluated_commit_requires_remote_version() {
         assert!(!should_cache_evaluated_commit(None));
         assert!(should_cache_evaluated_commit(Some("0.4.19")));
+    }
+
+    #[test]
+    fn test_sha256_hex_known_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b"hello world"),
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
+    }
+
+    #[test]
+    fn test_parse_sha256sums_extracts_valid_entries() {
+        let txt = "\
+BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  LaptopSetup-v0.5.0-win-x64.exe
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *other.exe
+invalid-line
+deadbeef  short.exe
+";
+        let map = parse_sha256sums(txt);
+        assert_eq!(
+            map.get("laptopsetup-v0.5.0-win-x64.exe").map(String::as_str),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        assert_eq!(
+            map.get("other.exe").map(String::as_str),
+            Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
+        assert!(!map.contains_key("short.exe"));
+    }
+
+    #[test]
+    fn test_verify_update_binary_checksum_sha256_and_sha1() {
+        let mut pe = vec![0u8; 250_000];
+        pe[0] = b'M';
+        pe[1] = b'Z';
+        let sha256 = UpdateChecksum::Sha256(sha256_hex(&pe));
+        let bad256 = UpdateChecksum::Sha256("0".repeat(64));
+        let sha1 = UpdateChecksum::GitBlobSha1(git_blob_sha1_hex(&pe));
+
+        assert!(verify_update_binary_checksum(&pe, Some(&sha256)));
+        assert!(!verify_update_binary_checksum(&pe, Some(&bad256)));
+        assert!(verify_update_binary_checksum(&pe, Some(&sha1)));
+        assert!(verify_update_binary_checksum(&pe, None));
+    }
+
+    #[test]
+    fn test_build_update_candidates_prefers_github_releases_with_sha256() {
+        let mut sha256s = HashMap::new();
+        sha256s.insert("laptopsetup-v0.5.0-win-x64.exe".to_string(), "a".repeat(64));
+        let mut sha1s = HashMap::new();
+        sha1s.insert("laptop-setup.exe".to_string(), "b".repeat(40));
+
+        let cands = build_update_candidates(Some("0.5.0"), "abc123", &sha256s, &sha1s);
+        assert_eq!(
+            cands[0].0,
+            "https://github.com/tientran19a5/laptop-setup/releases/download/v0.5.0/LaptopSetup-v0.5.0-win-x64.exe"
+        );
+        assert_eq!(cands[0].1, Some(UpdateChecksum::Sha256("a".repeat(64))));
+        assert!(cands.iter().any(|(u, c)| {
+            u.ends_with("/abc123/release/laptop-setup.exe")
+                && *c == Some(UpdateChecksum::GitBlobSha1("b".repeat(40)))
+        }));
+    }
+
+    #[test]
+    fn test_update_poll_interval_slows_when_hidden() {
+        assert_eq!(update_poll_interval(true), Duration::from_secs(60));
+        assert_eq!(update_poll_interval(false), Duration::from_secs(600));
+        assert!(update_poll_interval(false) > update_poll_interval(true));
     }
 }

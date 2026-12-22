@@ -486,7 +486,7 @@ fn detect_fnm_node_with_root(spec: &AppSpec, fnm_root: Option<&Path>) -> Option<
             Some((install_dir, modified))
         })
         .collect();
-    install_dirs.sort_by(|a, b| b.1.cmp(&a.1));
+    install_dirs.sort_by_key(|a| std::cmp::Reverse(a.1));
     install_dirs
         .into_iter()
         .find_map(|(dir, _)| installed_fnm_node_status(spec, &dir))
@@ -874,7 +874,7 @@ mod tests {
             .iter()
             .find(|spec| spec.id == "pnpm")
             .expect("pnpm App must exist in the catalog");
-        let detected = detect_layer3_path(spec, &[tmp.clone()]);
+        let detected = detect_layer3_path(spec, std::slice::from_ref(&tmp));
         assert!(matches!(
             detected,
             Some(DetectionStatus::Installed { version, exe_path, .. })
