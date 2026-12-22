@@ -20,7 +20,8 @@ pub use registry::{
 };
 pub use shell::{
     ask_install_webview2, browse_for_folder, copy_to_clipboard, create_shell_shortcut,
-    get_special_folder_path, launch_executable, open_folder_in_explorer, run_elevated_and_wait,
+    get_special_folder_path, launch_executable_with_args, open_folder_in_explorer,
+    run_elevated_and_wait,
     run_elevated_and_wait_visible, ElevatedRunError,
 };
 pub use version::{enumerate_appx_packages, read_exe_file_version, AppxPackageEntry};

@@ -249,6 +249,10 @@
   applyStaticI18n();
   document.getElementById('splash-status').textContent = T('splash');
   document.getElementById('log-latest').textContent = T('logStarting');
-  window.addEventListener('DOMContentLoaded', () => {
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', () => {
+      send({ cmd: 'ready' });
+    });
+  } else {
     send({ cmd: 'ready' });
-  });
+  }

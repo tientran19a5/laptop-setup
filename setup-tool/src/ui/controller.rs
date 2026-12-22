@@ -11,7 +11,7 @@ use crate::terminal_setup::{
 use crate::updater::{
     check_self_update_async, perform_self_update_async, SelfUpdateState, APP_VERSION,
 };
-use crate::win32::{launch_executable, open_folder_in_explorer};
+use crate::win32::{launch_executable_with_args, open_folder_in_explorer};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1001,50 +1001,201 @@ impl AppController {
 }
 
 
-pub(super) fn launch_app_by_id(controller: &mut AppController, app_id: &str) {
-    let target = controller
-        .items
-        .iter()
-        .find(|i| i.spec.id == app_id)
-        .and_then(|item| match &item.status {
-            DetectionStatus::Installed {
-                exe_path,
-                install_dir,
-                ..
-            } => Some((item.spec.name, exe_path.clone(), install_dir.clone())),
-            _ => None,
-        });
-    if let Some((app_name, exe_path, install_dir)) = target {
-        let launched = match app_id {
-            "terminal" => launch_executable("wt.exe", None) || launch_executable(&exe_path, None),
-            "powershell" => {
-                launch_executable("pwsh.exe", None) || launch_executable(&exe_path, None)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum LaunchStep {
+    Exe {
+        target: String,
+        args: Option<String>,
+        working_dir: Option<String>,
+    },
+    OpenFolder(String),
+}
+
+pub(super) fn build_launch_steps(app_id: &str, exe_path: &str, install_dir: &str) -> Vec<LaunchStep> {
+    let exe_p = std::path::Path::new(exe_path);
+    let inst_p = std::path::Path::new(install_dir);
+    let exe_dir = exe_p
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| (!install_dir.trim().is_empty()).then(|| install_dir.to_string()));
+
+    match app_id {
+        "terminal" => vec![
+            LaunchStep::Exe {
+                target: "wt.exe".to_string(),
+                args: None,
+                working_dir: None,
+            },
+            LaunchStep::Exe {
+                target: r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App".to_string(),
+                args: None,
+                working_dir: None,
+            },
+            LaunchStep::Exe {
+                target: exe_path.to_string(),
+                args: None,
+                working_dir: None,
+            },
+        ],
+        "powershell" => vec![
+            LaunchStep::Exe {
+                target: "pwsh.exe".to_string(),
+                args: None,
+                working_dir: None,
+            },
+            LaunchStep::Exe {
+                target: exe_path.to_string(),
+                args: None,
+                working_dir: None,
+            },
+        ],
+        "starship" | "fnm" | "pnpm" => vec![
+            LaunchStep::Exe {
+                target: "wt.exe".to_string(),
+                args: None,
+                working_dir: None,
+            },
+            LaunchStep::Exe {
+                target: "pwsh.exe".to_string(),
+                args: None,
+                working_dir: None,
+            },
+            LaunchStep::Exe {
+                target: "powershell.exe".to_string(),
+                args: None,
+                working_dir: None,
+            },
+            LaunchStep::Exe {
+                target: "cmd.exe".to_string(),
+                args: None,
+                working_dir: None,
+            },
+        ],
+        "git" => {
+            let bash = inst_p.join("git-bash.exe");
+            let alt_bash = exe_p
+                .parent()
+                .and_then(|p| p.parent())
+                .map(|p| p.join("git-bash.exe"));
+            if bash.is_file() {
+                vec![LaunchStep::Exe {
+                    target: bash.to_string_lossy().to_string(),
+                    args: None,
+                    working_dir: Some(install_dir.to_string()),
+                }]
+            } else if let Some(b) = alt_bash.filter(|p| p.is_file()) {
+                let wd = b.parent().map(|p| p.to_string_lossy().to_string());
+                vec![LaunchStep::Exe {
+                    target: b.to_string_lossy().to_string(),
+                    args: None,
+                    working_dir: wd,
+                }]
+            } else {
+                vec![LaunchStep::OpenFolder(install_dir.to_string())]
             }
-            "git" => {
-                let bash = PathBuf::from(&install_dir).join("git-bash.exe");
-                if bash.is_file() {
-                    launch_executable(&bash.to_string_lossy(), Some(&install_dir))
-                } else {
-                    open_folder_in_explorer(&install_dir);
-                    true
-                }
-            }
-            "starship" => launch_executable("wt.exe", None) || launch_executable("pwsh.exe", None),
-            _ => launch_executable(&exe_path, Some(&install_dir)),
-        };
-        if launched {
-            controller.push_log(crate::tr!(
-                "▶ Đang mở {}...",
-                "▶ Launching {}...",
-                app_name
-            ));
-        } else {
-            controller.push_log(crate::tr!(
-                "✖ Không thể khởi chạy {}.",
-                "✖ Could not launch {}.",
-                app_name
-            ));
         }
+        "discord" => {
+            let mut steps = Vec::new();
+            let update_exe = inst_p.join("Update.exe");
+            if update_exe.is_file() && !inst_p.join(".dead").exists() {
+                steps.push(LaunchStep::Exe {
+                    target: update_exe.to_string_lossy().to_string(),
+                    args: Some("--processStart Discord.exe".to_string()),
+                    working_dir: exe_dir.clone(),
+                });
+            }
+            let is_update_exe = exe_p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.eq_ignore_ascii_case("update.exe"))
+                .unwrap_or(false);
+            if !is_update_exe {
+                steps.push(LaunchStep::Exe {
+                    target: exe_path.to_string(),
+                    args: None,
+                    working_dir: exe_dir,
+                });
+            }
+            steps
+        }
+        _ => vec![LaunchStep::Exe {
+            target: exe_path.to_string(),
+            args: None,
+            working_dir: exe_dir,
+        }],
+    }
+}
+
+pub(super) fn launch_app_by_id(controller: &mut AppController, app_id: &str) {
+    let Some(idx) = controller.items.iter().position(|i| i.spec.id == app_id) else {
+        return;
+    };
+    let (spec, custom_dir, mut exe_path, mut install_dir) = match &controller.items[idx].status {
+        DetectionStatus::Installed {
+            exe_path,
+            install_dir,
+            ..
+        } => (
+            controller.items[idx].spec,
+            controller.items[idx].custom_dir.clone(),
+            exe_path.clone(),
+            install_dir.clone(),
+        ),
+        _ => return,
+    };
+    let app_name = spec.name;
+
+    if !matches!(app_id, "terminal" | "powershell" | "starship" | "fnm" | "pnpm")
+        && !std::path::Path::new(&exe_path).is_file()
+    {
+        let refreshed = crate::detector::detect_app(spec, Some(&custom_dir));
+        AppController::apply_detection_status(&mut controller.items[idx], refreshed.clone());
+        controller.sync_hints();
+        match refreshed {
+            DetectionStatus::Installed {
+                exe_path: new_exe,
+                install_dir: new_dir,
+                ..
+            } => {
+                exe_path = new_exe;
+                install_dir = new_dir;
+            }
+            _ => {
+                controller.push_log(crate::tr!(
+                    "✖ {} không còn được cài đặt trên máy.",
+                    "✖ {} is no longer installed on this PC.",
+                    app_name
+                ));
+                return;
+            }
+        }
+    }
+
+    let steps = build_launch_steps(app_id, &exe_path, &install_dir);
+    let launched = steps.into_iter().any(|step| match step {
+        LaunchStep::Exe {
+            target,
+            args,
+            working_dir,
+        } => launch_executable_with_args(&target, args.as_deref(), working_dir.as_deref()),
+        LaunchStep::OpenFolder(dir) => {
+            open_folder_in_explorer(&dir);
+            true
+        }
+    });
+    if launched {
+        controller.push_log(crate::tr!(
+            "▶ Đang mở {}...",
+            "▶ Launching {}...",
+            app_name
+        ));
+    } else {
+        controller.push_log(crate::tr!(
+            "✖ Không thể khởi chạy {}.",
+            "✖ Could not launch {}.",
+            app_name
+        ));
     }
 }
 
@@ -1497,5 +1648,73 @@ mod tests {
         });
         assert!(ctrl.drain_worker_events());
         assert_eq!(ctrl.items[idx].available_version, None);
+    }
+
+    #[test]
+    fn test_build_launch_steps_for_discord_cli_tools_and_nested_gui_apps() {
+        // Discord with Squirrel Update.exe on disk
+        let tmp = std::env::temp_dir().join(format!("laptop-setup-discord-launch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let app_dir = tmp.join("app-1.0.9175");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        let update_exe = tmp.join("Update.exe");
+        let discord_exe = app_dir.join("Discord.exe");
+        std::fs::write(&update_exe, b"MZ").unwrap();
+        std::fs::write(&discord_exe, b"MZ").unwrap();
+
+        let discord_steps = build_launch_steps(
+            "discord",
+            &discord_exe.to_string_lossy(),
+            &tmp.to_string_lossy(),
+        );
+        assert_eq!(
+            discord_steps,
+            vec![
+                LaunchStep::Exe {
+                    target: update_exe.to_string_lossy().to_string(),
+                    args: Some("--processStart Discord.exe".to_string()),
+                    working_dir: Some(app_dir.to_string_lossy().to_string()),
+                },
+                LaunchStep::Exe {
+                    target: discord_exe.to_string_lossy().to_string(),
+                    args: None,
+                    working_dir: Some(app_dir.to_string_lossy().to_string()),
+                },
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // CLI tools open a terminal instead of flashing and closing
+        for tool in ["starship", "fnm", "pnpm"] {
+            let steps = build_launch_steps(tool, r"C:\bin\tool.exe", r"C:\bin");
+            assert!(matches!(steps.first(), Some(LaunchStep::Exe { target, .. }) if target == "wt.exe"));
+            assert!(steps.iter().any(|s| matches!(s, LaunchStep::Exe { target, .. } if target == "cmd.exe")));
+        }
+
+        // Terminal includes shell:AppsFolder fallback
+        let term_steps = build_launch_steps(
+            "terminal",
+            r"C:\Program Files\WindowsApps\WT\WindowsTerminal.exe",
+            r"C:\Program Files\WindowsApps\WT",
+        );
+        assert!(term_steps.iter().any(|s| matches!(
+            s,
+            LaunchStep::Exe { target, .. } if target == r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"
+        )));
+
+        // Nested GUI executable uses its own parent directory as working_dir
+        let mumu_steps = build_launch_steps(
+            "mumuplayer",
+            r"C:\Resources\Applications\MuMuPlayerGlobal\nx_main\MuMuNxMain.exe",
+            r"C:\Resources\Applications\MuMuPlayerGlobal",
+        );
+        assert_eq!(
+            mumu_steps,
+            vec![LaunchStep::Exe {
+                target: r"C:\Resources\Applications\MuMuPlayerGlobal\nx_main\MuMuNxMain.exe".to_string(),
+                args: None,
+                working_dir: Some(r"C:\Resources\Applications\MuMuPlayerGlobal\nx_main".to_string()),
+            }]
+        );
     }
 }

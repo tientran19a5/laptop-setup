@@ -137,6 +137,22 @@ pub fn augment_silent_uninstall_args(spec: &AppSpec, exe: &str, existing_args: &
         return out.join(" ");
     }
 
+    if spec.id == "discord"
+        || (fname == "update.exe" && tokens.iter().any(|t| t.eq_ignore_ascii_case("--uninstall")))
+    {
+        let mut out = tokens;
+        if !out.iter().any(|t| t.eq_ignore_ascii_case("--uninstall")) {
+            out.push("--uninstall".to_string());
+        }
+        if !out
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case("-s") || t.eq_ignore_ascii_case("--silent"))
+        {
+            out.push("-s".to_string());
+        }
+        return out.join(" ");
+    }
+
     if fname.starts_with("unins0") || matches!(spec.installer_kind, InstallerKind::InnoSetup { .. })
     {
         let mut out: Vec<String> = tokens
@@ -366,6 +382,38 @@ pub fn build_native_uninstall_plan(
                         is_hklm,
                     },
                 );
+            }
+        }
+
+        if spec.id == "discord" {
+            let root_candidate = if dir_path.join("Update.exe").is_file() {
+                Some(dir_path)
+            } else {
+                let is_app_dir = dir_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.len() > 4 && n[..4].eq_ignore_ascii_case("app-"))
+                    .unwrap_or(false);
+                if is_app_dir {
+                    dir_path
+                        .parent()
+                        .filter(|p| p.join("Update.exe").is_file())
+                } else {
+                    None
+                }
+            };
+            if let Some(root) = root_candidate {
+                if !root.join(".dead").exists() {
+                    let update_exe = root.join("Update.exe");
+                    push_unique_action(
+                        &mut plan,
+                        NativeUninstallAction::Command {
+                            exe: update_exe.to_string_lossy().to_string(),
+                            args: "--uninstall -s".to_string(),
+                            is_hklm,
+                        },
+                    );
+                }
             }
         }
 
@@ -1142,5 +1190,85 @@ mod tests {
                 is_hklm: true,
             }]
         );
+    }
+
+    #[test]
+    fn test_augment_silent_uninstall_args_for_discord_squirrel() {
+        let discord = APPS.iter().find(|a| a.id == "discord").unwrap();
+        assert_eq!(
+            augment_silent_uninstall_args(
+                discord,
+                r"C:\Users\me\AppData\Local\Discord\Update.exe",
+                "--uninstall"
+            ),
+            "--uninstall -s"
+        );
+        assert_eq!(
+            augment_silent_uninstall_args(
+                discord,
+                r"C:\Users\me\AppData\Local\Discord\Update.exe",
+                "--uninstall -s"
+            ),
+            "--uninstall -s"
+        );
+        assert_eq!(
+            augment_silent_uninstall_args(
+                discord,
+                r"C:\Users\me\AppData\Local\Discord\Update.exe",
+                ""
+            ),
+            "--uninstall -s"
+        );
+    }
+
+    #[test]
+    fn test_build_native_uninstall_plan_discord_registry_and_disk_fallback() {
+        let discord = APPS.iter().find(|a| a.id == "discord").unwrap();
+        let tmp = std::env::temp_dir().join(format!("laptop-setup-discord-uninst-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let update_exe = tmp.join("Update.exe");
+        fs::write(&update_exe, b"MZ").unwrap();
+
+        let dir_str = tmp.to_string_lossy().to_string();
+        let update_str = update_exe.to_string_lossy().to_string();
+
+        // Registry entry gets augmented with `-s`
+        let reg_entry = crate::win32::UninstallEntry {
+            subkey_name: "Discord".to_string(),
+            is_hklm: false,
+            display_name: "Discord".to_string(),
+            publisher: Some("Discord Inc.".to_string()),
+            display_version: Some("1.0.9175".to_string()),
+            install_location: Some(dir_str.clone()),
+            display_icon: None,
+            uninstall_string: Some(format!("\"{}\" --uninstall", update_str)),
+            quiet_uninstall_string: None,
+            windows_installer: false,
+        };
+        assert_eq!(
+            build_native_uninstall_plan(discord, Some(&dir_str), &[], &[reg_entry], &[]),
+            vec![NativeUninstallAction::Command {
+                exe: update_str.clone(),
+                args: "--uninstall -s".to_string(),
+                is_hklm: false,
+            }]
+        );
+
+        // Disk fallback without registry entry
+        assert_eq!(
+            build_native_uninstall_plan(discord, Some(&dir_str), &[], &[], &[]),
+            vec![NativeUninstallAction::Command {
+                exe: update_str,
+                args: "--uninstall -s".to_string(),
+                is_hklm: false,
+            }]
+        );
+
+        // .dead directory returns empty plan
+        fs::write(tmp.join(".dead"), b"").unwrap();
+        assert!(build_native_uninstall_plan(discord, Some(&dir_str), &[], &[], &[]).is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

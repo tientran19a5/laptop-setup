@@ -492,7 +492,7 @@ pub const APPS: &[AppSpec] = &[
             r"C:\Installers\Discord",
             r"C:\Resources\Applications\Discord",
         ],
-        exe_rel_path: "Update.exe",
+        exe_rel_path: "Discord.exe",
         cli_shim_rel_paths: &[],
         cli_cmd: "Discord.exe",
         package_json_rel_path: None,
@@ -725,6 +725,8 @@ pub const APPS: &[AppSpec] = &[
         uninstall_name_prefixes: &["Bootstrap Studio"],
         appx_package_prefixes: &[],
         standard_dirs: &[
+            r"C:\Installers\Bootstrap Studio",
+            r"C:\Resources\Applications\Bootstrap Studio",
             r"%LOCALAPPDATA%\Programs\bstudio",
             r"%APPDATA%\bstudio",
             r"%ProgramFiles%\Bootstrap Studio",

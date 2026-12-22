@@ -156,7 +156,145 @@ fn run_cli_version(cli_path: &Path) -> Option<String> {
     parse_cli_version_line(&stdout)
 }
 
+fn parse_numeric_version_key(raw: &str) -> Vec<u64> {
+    raw.trim()
+        .split('.')
+        .map(|seg| seg.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+fn is_squirrel_app_dir_name(name: &str) -> bool {
+    name.len() > 4 && name[..4].eq_ignore_ascii_case("app-")
+}
+
+fn resolve_discord_version(exe_path: &Path, app_dir: Option<&Path>) -> String {
+    read_exe_file_version(exe_path)
+        .or_else(|| {
+            app_dir
+                .and_then(|d| d.file_name())
+                .and_then(|n| n.to_str())
+                .filter(|n| is_squirrel_app_dir_name(n))
+                .map(|n| n[4..].trim())
+                .filter(|v| v.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false))
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+fn verify_squirrel_discord_dir(dir: &Path) -> Option<(String, String, String)> {
+    if dir.is_file() {
+        let is_discord_exe = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.eq_ignore_ascii_case("Discord.exe"))
+            .unwrap_or(false);
+        if !is_discord_exe {
+            return None;
+        }
+        let exe_dir = dir.parent()?;
+        let is_in_app_dir = exe_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(is_squirrel_app_dir_name)
+            .unwrap_or(false);
+        let root_dir = if is_in_app_dir {
+            exe_dir.parent().unwrap_or(exe_dir)
+        } else {
+            exe_dir
+        };
+        if root_dir.join(".dead").exists() {
+            return None;
+        }
+        let ver = resolve_discord_version(dir, is_in_app_dir.then_some(exe_dir));
+        return Some((
+            ver,
+            root_dir.to_string_lossy().to_string(),
+            dir.to_string_lossy().to_string(),
+        ));
+    }
+
+    if !dir.is_dir() {
+        return None;
+    }
+
+    let dir_is_app = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(is_squirrel_app_dir_name)
+        .unwrap_or(false);
+    if dir_is_app {
+        let direct_exe = dir.join("Discord.exe");
+        if !direct_exe.is_file() {
+            return None;
+        }
+        let parent = dir.parent();
+        if parent.is_some_and(|p| p.join(".dead").exists()) {
+            return None;
+        }
+        let install_dir = match parent {
+            Some(p) if p.join("Update.exe").is_file() => p,
+            _ => dir,
+        };
+        let ver = resolve_discord_version(&direct_exe, Some(dir));
+        return Some((
+            ver,
+            install_dir.to_string_lossy().to_string(),
+            direct_exe.to_string_lossy().to_string(),
+        ));
+    }
+
+    if dir.join(".dead").exists() {
+        return None;
+    }
+
+    let mut candidates: Vec<(Vec<u64>, String, PathBuf, PathBuf)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let sub = entry.path();
+            if !sub.is_dir() {
+                continue;
+            }
+            let Some(name) = sub.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+                continue;
+            };
+            if !is_squirrel_app_dir_name(&name) {
+                continue;
+            }
+            let exe = sub.join("Discord.exe");
+            if exe.is_file() {
+                let key = parse_numeric_version_key(&name[4..]);
+                candidates.push((key, name, sub, exe));
+            }
+        }
+    }
+
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    if let Some((_, _, app_dir, exe)) = candidates.into_iter().next() {
+        let ver = resolve_discord_version(&exe, Some(&app_dir));
+        return Some((
+            ver,
+            dir.to_string_lossy().to_string(),
+            exe.to_string_lossy().to_string(),
+        ));
+    }
+
+    let direct_exe = dir.join("Discord.exe");
+    if direct_exe.is_file() {
+        let ver = resolve_discord_version(&direct_exe, None);
+        return Some((
+            ver,
+            dir.to_string_lossy().to_string(),
+            direct_exe.to_string_lossy().to_string(),
+        ));
+    }
+
+    None
+}
+
 fn verify_install_dir(dir: &Path, spec: &AppSpec) -> Option<(String, String, String)> {
+    if spec.id == "discord" {
+        return verify_squirrel_discord_dir(dir);
+    }
     let expected_exe_name = Path::new(spec.exe_rel_path)
         .file_name()
         .and_then(|name| name.to_str());
@@ -901,6 +1039,85 @@ mod tests {
         assert!(is_corepack_pnpm_shim(&cmd));
         assert!(is_corepack_pnpm_shim(&ps1));
         assert!(!is_corepack_pnpm_shim(&standalone));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_discord_ignores_dead_tombstone_with_leftover_update_exe() {
+        let spec = crate::catalog::APPS
+            .iter()
+            .find(|s| s.id == "discord")
+            .expect("discord in catalog");
+        let tmp = std::env::temp_dir().join(format!("laptop-setup-discord-dead-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join(".dead"), b"").unwrap();
+        fs::write(tmp.join("SquirrelSetup.log"), b"log").unwrap();
+        fs::write(tmp.join("Update.exe"), b"MZ").unwrap();
+
+        let hint = tmp.to_string_lossy().to_string();
+        assert!(verify_install_dir(&tmp, spec).is_none());
+        assert!(detect_layer2_dirs(spec, Some(&hint)).is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_discord_ignores_orphan_update_exe_without_app_dir() {
+        let spec = crate::catalog::APPS
+            .iter()
+            .find(|s| s.id == "discord")
+            .expect("discord in catalog");
+        let tmp = std::env::temp_dir().join(format!("laptop-setup-discord-orphan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join("Update.exe"), b"MZ").unwrap();
+
+        assert!(verify_install_dir(&tmp, spec).is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_discord_detects_latest_app_subdir_and_version() {
+        let spec = crate::catalog::APPS
+            .iter()
+            .find(|s| s.id == "discord")
+            .expect("discord in catalog");
+        let tmp = std::env::temp_dir().join(format!("laptop-setup-discord-latest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let old_dir = tmp.join("app-1.0.9174");
+        let new_dir = tmp.join("app-1.0.10000");
+        fs::create_dir_all(&old_dir).unwrap();
+        fs::create_dir_all(&new_dir).unwrap();
+        fs::write(tmp.join("Update.exe"), b"MZ").unwrap();
+        fs::write(old_dir.join("Discord.exe"), b"MZ").unwrap();
+        fs::write(new_dir.join("Discord.exe"), b"MZ").unwrap();
+
+        let detected = verify_install_dir(&tmp, spec).expect("should detect Discord");
+        assert_eq!(detected.0, "1.0.10000");
+        assert_eq!(detected.1, tmp.to_string_lossy().to_string());
+        assert_eq!(
+            detected.2,
+            new_dir.join("Discord.exe").to_string_lossy().to_string()
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_discord_dead_marker_overrides_leftover_locked_app_dir() {
+        let spec = crate::catalog::APPS
+            .iter()
+            .find(|s| s.id == "discord")
+            .expect("discord in catalog");
+        let tmp = std::env::temp_dir().join(format!("laptop-setup-discord-dead-app-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let app_dir = tmp.join("app-1.0.9175");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::write(tmp.join(".dead"), b"").unwrap();
+        fs::write(app_dir.join("Discord.exe"), b"MZ").unwrap();
+
+        assert!(verify_install_dir(&tmp, spec).is_none());
+        assert!(verify_install_dir(&app_dir, spec).is_none());
+        assert!(verify_install_dir(&app_dir.join("Discord.exe"), spec).is_none());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

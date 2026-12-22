@@ -240,6 +240,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
             crate::installer::set_window_visible(true);
             window.set_visible(true);
             window.set_focus();
+            crate::tray::bring_window_to_front(window.hwnd() as crate::win32::HWND);
             *control_flow = ControlFlow::Wait;
         }
 

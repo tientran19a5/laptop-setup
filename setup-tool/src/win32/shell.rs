@@ -142,10 +142,19 @@ pub fn open_folder_in_explorer(path: &str) {
     }
 }
 
-/// Launches an executable or App Execution Alias (e.g. `wt.exe`, `pwsh.exe`) via `ShellExecuteW`.
-pub fn launch_executable(target: &str, working_dir: Option<&str>) -> bool {
+/// Launches an executable, URL, or App Execution Alias (e.g. `wt.exe`, `pwsh.exe`) via `ShellExecuteW`.
+pub fn launch_executable_with_args(
+    target: &str,
+    args: Option<&str>,
+    working_dir: Option<&str>,
+) -> bool {
     let verb = to_wide("open");
     let file = to_wide(target);
+    let args_w = args
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(to_wide);
+    let args_ptr = args_w.as_ref().map_or(null(), |v| v.as_ptr());
     let dir_w = working_dir
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -156,12 +165,17 @@ pub fn launch_executable(target: &str, working_dir: Option<&str>) -> bool {
             null_mut(),
             verb.as_ptr(),
             file.as_ptr(),
-            null(),
+            args_ptr,
             dir_ptr,
             SW_SHOW,
         )
     };
     (res as usize) > 32
+}
+
+/// Launches an executable or App Execution Alias (e.g. `wt.exe`, `pwsh.exe`) via `ShellExecuteW`.
+pub fn launch_executable(target: &str, working_dir: Option<&str>) -> bool {
+    launch_executable_with_args(target, None, working_dir)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -124,7 +124,7 @@ pub fn installed_exe_path() -> Option<PathBuf> {
 
 fn paths_equal(a: &Path, b: &Path) -> bool {
     if let (Ok(c1), Ok(c2)) = (fs::canonicalize(a), fs::canonicalize(b)) {
-        return c1 == c2;
+        return c1.to_string_lossy().eq_ignore_ascii_case(&c2.to_string_lossy());
     }
     let norm = |p: &Path| {
         let s = p.to_string_lossy();

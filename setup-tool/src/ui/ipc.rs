@@ -44,6 +44,7 @@ pub(super) fn handle_ipc_command(cmd: IpcCommand, ctx: &mut IpcContext<'_>) {
                                 crate::installer::set_window_visible(true);
                                 window.set_visible(true);
                                 window.set_focus();
+                                crate::tray::bring_window_to_front(window.hwnd() as crate::win32::HWND);
                                 *control_flow = ControlFlow::Wait;
                             }
                             controller.drain_worker_events();

@@ -59,6 +59,9 @@ const TPM_NONOTIFY: UINT = 0x0080;
 
 const ERROR_ALREADY_EXISTS: DWORD = 183;
 const MSGFLT_ALLOW: DWORD = 1;
+const ASFW_ANY: DWORD = 0xFFFF_FFFF;
+const SW_SHOW: i32 = 5;
+const SW_RESTORE: i32 = 9;
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE_NAME: &str = "LaptopSetup";
 const TRAY_CLASS_NAME: &str = "LaptopSetupTrayWindowClass";
@@ -161,6 +164,7 @@ extern "system" {
         lpName: *const u16,
     ) -> HANDLE;
     fn GetLastError() -> DWORD;
+    fn GetCurrentThreadId() -> DWORD;
     fn CloseHandle(hObject: HANDLE) -> BOOL;
 }
 
@@ -190,6 +194,13 @@ extern "system" {
     fn DestroyWindow(hwnd: HWND) -> BOOL;
     fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
     fn SetForegroundWindow(hwnd: HWND) -> BOOL;
+    fn AllowSetForegroundWindow(dwProcessId: DWORD) -> BOOL;
+    fn ShowWindow(hwnd: HWND, nCmdShow: i32) -> BOOL;
+    fn IsIconic(hwnd: HWND) -> BOOL;
+    fn BringWindowToTop(hwnd: HWND) -> BOOL;
+    fn GetForegroundWindow() -> HWND;
+    fn GetWindowThreadProcessId(hwnd: HWND, lpdwProcessId: *mut DWORD) -> DWORD;
+    fn AttachThreadInput(idAttach: DWORD, idAttachTo: DWORD, fAttach: BOOL) -> BOOL;
     fn RegisterWindowMessageW(lpString: *const u16) -> UINT;
     fn SetWindowLongPtrW(hwnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
     fn GetWindowLongPtrW(hwnd: HWND, nIndex: i32) -> isize;
@@ -559,12 +570,17 @@ impl Drop for SingleInstanceGuard {
 fn force_kill_other_instances() -> bool {
     use std::os::windows::process::CommandExt;
     let filter = format!("PID ne {}", std::process::id());
-    std::process::Command::new("taskkill.exe")
-        .args(["/F", "/FI", &filter, "/IM", "Laptop Setup.exe"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    let mut killed = false;
+    for image_name in ["Laptop Setup.exe", "laptop-setup.exe"] {
+        let ok = std::process::Command::new("taskkill.exe")
+            .args(["/F", "/FI", &filter, "/IM", image_name])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        killed |= ok;
+    }
+    killed
 }
 
 fn is_single_instance_mutex_held() -> bool {
@@ -612,6 +628,7 @@ pub fn acquire_single_instance(wait_for_restart: bool) -> Option<SingleInstanceG
         }
         if !existing.is_null() {
             unsafe {
+                AllowSetForegroundWindow(ASFW_ANY);
                 PostMessageW(existing, WM_SHOW_EXISTING, 0, 0);
             }
             return None;
@@ -706,7 +723,28 @@ pub fn set_auto_start_enabled(enabled: bool) -> bool {
 pub fn bring_window_to_front(hwnd: crate::win32::HWND) {
     if !hwnd.is_null() {
         unsafe {
-            SetForegroundWindow(hwnd as HWND);
+            let show_cmd = if IsIconic(hwnd as HWND) != 0 {
+                SW_RESTORE
+            } else {
+                SW_SHOW
+            };
+            ShowWindow(hwnd as HWND, show_cmd);
+            BringWindowToTop(hwnd as HWND);
+            if SetForegroundWindow(hwnd as HWND) == 0 {
+                let fg = GetForegroundWindow();
+                if !fg.is_null() {
+                    let fg_tid = GetWindowThreadProcessId(fg, null_mut());
+                    let cur_tid = GetCurrentThreadId();
+                    if fg_tid != 0 && cur_tid != 0 && fg_tid != cur_tid {
+                        let attached = AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+                        BringWindowToTop(hwnd as HWND);
+                        SetForegroundWindow(hwnd as HWND);
+                        if attached {
+                            AttachThreadInput(cur_tid, fg_tid, 0);
+                        }
+                    }
+                }
+            }
         }
     }
 }
