@@ -2468,4 +2468,15 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_batch_install_confirmation_modal_present_in_html() {
+        for lang in ["vi", "en"] {
+            let html = build_html(lang, "dark");
+            assert!(html.contains(r#"id="install-modal""#));
+            assert!(html.contains(r#"id="btn-install-confirm""#));
+            assert!(html.contains("openInstallModal"));
+            assert!(html.contains("confirmInstallBatchTitle"));
+        }
+    }
 }

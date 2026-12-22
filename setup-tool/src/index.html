@@ -220,6 +220,22 @@
       </div>
     </div>
 
+    <div class="modal" id="install-modal" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="install-modal-title"></h2>
+          <button id="btn-install-close" class="btn btn-ghost" type="button" data-i18n="close"></button>
+        </div>
+        <p class="confirm-desc" id="install-modal-desc"></p>
+        <div class="confirm-list" id="install-target-list"></div>
+        <div class="confirm-note" id="install-modal-note"></div>
+        <div class="modal-foot">
+          <button id="btn-install-cancel" class="btn btn-outline" type="button"></button>
+          <button id="btn-install-confirm" class="btn btn-primary" type="button"></button>
+        </div>
+      </div>
+    </div>
+
     <div class="modal" id="node-version-modal" role="dialog" aria-modal="true" aria-labelledby="node-version-title">
       <div class="modal-card">
         <div class="modal-head">
@@ -387,6 +403,15 @@
       confirmCancel: 'Hủy',
       confirmUninstallAction: 'Gỡ cài đặt',
       confirmUninstallBatchAction: 'Gỡ cài đặt ({n})',
+      confirmInstallSingleTitle: 'Cài đặt {name}?',
+      confirmInstallBatchTitle: 'Cài đặt {n} ứng dụng đã chọn?',
+      confirmInstallSingleDesc: 'Ứng dụng dưới đây sẽ được tải xuống và cài đặt trên máy tính này:',
+      confirmInstallBatchDesc: 'Các ứng dụng dưới đây sẽ được tải xuống và cài đặt tuần tự:',
+      confirmInstallNote: 'Một số bộ cài có thể hỏi quyền Quản trị viên (UAC) hoặc tự mở cửa sổ cài đặt.',
+      confirmInstallAction: 'Cài đặt',
+      confirmInstallBatchAction: 'Cài đặt ({n})',
+      confirmInstallReinstallTag: 'Cài lại / Cập nhật',
+      confirmInstallDefaultDir: 'Mặc định bộ cài / Windows',
       openApp: 'Mở', openFolder: 'Mở thư mục', install: 'Cài đặt', installingBtn: 'Đang cài...', waitingBtn: 'Đang chờ',
       pinnedLabel: 'Đã ghim', pinApp: 'Ghim ứng dụng', unpinApp: 'Bỏ ghim',
       viewSetup: 'Cài đặt ứng dụng', viewPinned: 'Mở nhanh',
@@ -510,6 +535,15 @@
       confirmCancel: 'Cancel',
       confirmUninstallAction: 'Uninstall',
       confirmUninstallBatchAction: 'Uninstall ({n})',
+      confirmInstallSingleTitle: 'Install {name}?',
+      confirmInstallBatchTitle: 'Install {n} selected apps?',
+      confirmInstallSingleDesc: 'The following app will be downloaded and installed on this PC:',
+      confirmInstallBatchDesc: 'The following apps will be downloaded and installed one by one:',
+      confirmInstallNote: 'Some installers may prompt for Administrator permission (UAC) or open their own setup window.',
+      confirmInstallAction: 'Install',
+      confirmInstallBatchAction: 'Install ({n})',
+      confirmInstallReinstallTag: 'Reinstall / Update',
+      confirmInstallDefaultDir: 'Installer / Windows default',
       openApp: 'Open', openFolder: 'Open folder', install: 'Install', installingBtn: 'Installing...', waitingBtn: 'Waiting',
       pinnedLabel: 'Pinned', pinApp: 'Pin app', unpinApp: 'Unpin',
       viewSetup: 'App setup', viewPinned: 'Quick launch',
@@ -622,6 +656,7 @@
   const prevErrorById = new Map();
   const expandedIds = new Set();
   let pendingUninstallIds = [];
+  let pendingInstallTargets = [];
   const isLockedStatus = (k) => k === 'installing' || k === 'queued' || k === 'uninstalling' || k === 'queued_uninstall';
   const isBusyStatus = (k) => k === 'checking' || isLockedStatus(k);
   const isInstalledTabGroup = (k) => k === 'installed' || k === 'uninstalling' || k === 'queued_uninstall';
@@ -993,6 +1028,59 @@
   function closeUninstallModal() {
     pendingUninstallIds = [];
     document.getElementById('uninstall-modal').classList.remove('open');
+  }
+
+  function closeInstallModal() {
+    pendingInstallTargets = [];
+    document.getElementById('install-modal').classList.remove('open');
+  }
+
+  function openInstallModal(targets) {
+    const apps = latestState.apps || [];
+    const items = targets
+      .map((target) => ({
+        target,
+        app: apps.find((a) => a.app_id === target.app_id && !isLockedStatus(a.status_kind)),
+      }))
+      .filter((x) => !!x.app);
+    if (items.length === 0) return;
+
+    pendingInstallTargets = items.map((x) => x.target);
+
+    const isSingle = items.length === 1;
+    document.getElementById('install-modal-title').textContent = isSingle
+      ? T('confirmInstallSingleTitle', { name: items[0].app.name })
+      : T('confirmInstallBatchTitle', { n: items.length });
+    document.getElementById('install-modal-desc').textContent = isSingle
+      ? T('confirmInstallSingleDesc')
+      : T('confirmInstallBatchDesc');
+    document.getElementById('install-modal-note').textContent = T('confirmInstallNote');
+    document.getElementById('btn-install-cancel').textContent = T('confirmCancel');
+    document.getElementById('btn-install-confirm').textContent = isSingle
+      ? T('confirmInstallAction')
+      : T('confirmInstallBatchAction', { n: items.length });
+
+    const listEl = document.getElementById('install-target-list');
+    listEl.innerHTML = items.map(({ app, target }) => {
+      const showCustomDir = !app.is_msix && app.custom_dir_supported !== false && target.custom_dir && target.custom_dir.trim();
+      const pathText = showCustomDir ? target.custom_dir.trim() : T('confirmInstallDefaultDir');
+      const reinstallTag = app.status_kind === 'installed'
+        ? `<span class="ver-tag">${escapeHtml(T('confirmInstallReinstallTag'))}</span>`
+        : '';
+      return `
+      <div class="confirm-app-item">
+        <div class="app-logo" aria-hidden="true">${iconHtmlFor(app)}</div>
+        <div class="confirm-app-meta">
+          <div class="confirm-app-name">
+            <span>${escapeHtml(app.name)}</span>
+            ${reinstallTag}
+          </div>
+          <div class="confirm-app-path">${escapeHtml(pathText)}</div>
+        </div>
+      </div>`;
+    }).join('');
+
+    document.getElementById('install-modal').classList.add('open');
   }
 
   let pendingNodeInstallAction = null;
@@ -1903,6 +1991,21 @@
     renderAll();
   });
 
+  const installModal = document.getElementById('install-modal');
+  document.getElementById('btn-install-close').addEventListener('click', closeInstallModal);
+  document.getElementById('btn-install-cancel').addEventListener('click', closeInstallModal);
+  installModal.addEventListener('click', (e) => { if (e.target === installModal) closeInstallModal(); });
+  document.getElementById('btn-install-confirm').addEventListener('click', () => {
+    const apps = latestState.apps || [];
+    const targets = pendingInstallTargets.filter((t) =>
+      apps.some((a) => a.app_id === t.app_id && !isLockedStatus(a.status_kind))
+    );
+    closeInstallModal();
+    if (targets.length > 0) {
+      requestBatchInstall({ cmd: 'install_batch', targets, ...gatherGitFields(), ...gatherTerminalFields() });
+    }
+  });
+
   const nodeVersionModal = document.getElementById('node-version-modal');
   document.getElementById('btn-node-version-close').addEventListener('click', closeNodeVersionModal);
   document.getElementById('btn-node-version-cancel').addEventListener('click', closeNodeVersionModal);
@@ -1918,6 +2021,7 @@
     if (e.key === 'Escape') {
       setSettingsOpen(false);
       closeUninstallModal();
+      closeInstallModal();
       closeNodeVersionModal();
     }
   });
@@ -1950,7 +2054,7 @@
       }
     }
     if (targets.length > 0) {
-      requestBatchInstall({ cmd: 'install_batch', targets, ...gatherGitFields(), ...gatherTerminalFields() });
+      openInstallModal(targets);
     }
   });
 
@@ -1998,7 +2102,7 @@
 
   window.addEventListener('keydown', (e) => {
     if (activeView !== 'setup') return;
-    if (settingsModal.classList.contains('open') || uninstallModal.classList.contains('open')) return;
+    if (settingsModal.classList.contains('open') || uninstallModal.classList.contains('open') || installModal.classList.contains('open') || nodeVersionModal.classList.contains('open')) return;
     if ((e.key === '/' && document.activeElement.tagName !== 'INPUT') || (e.ctrlKey && e.key.toLowerCase() === 'f')) {
       e.preventDefault();
       searchEl.focus();
