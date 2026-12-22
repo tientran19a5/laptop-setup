@@ -203,17 +203,13 @@ html, body {
   color: #be123c;
 }
 
-.dock-body {
-  padding: 9px;
-}
-
 .dock-grid {
   display: grid;
   grid-template-columns: repeat(var(--cols, 3), minmax(72px, 1fr));
   gap: 7px;
-  max-height: 330px;
+  max-height: 348px;
   overflow-y: auto;
-  padding-right: 1px;
+  padding: 9px;
 }
 
 .dock-grid::-webkit-scrollbar {
@@ -311,7 +307,7 @@ html, body {
 }
 
 .dock-empty {
-  padding: 14px 10px 10px;
+  padding: 23px 19px 19px;
   text-align: center;
   display: flex;
   flex-direction: column;
