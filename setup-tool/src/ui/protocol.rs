@@ -46,6 +46,7 @@ pub(super) struct OverlayPayload<'a> {
     pub(super) theme: &'a str,
     pub(super) collapsed: bool,
     pub(super) using_fallback: bool,
+    pub(super) max_grid_height: u32,
     pub(super) apps: Vec<OverlayAppItem<'a>>,
 }
 

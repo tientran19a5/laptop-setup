@@ -1004,7 +1004,12 @@ impl AppController {
         serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
     }
 
+    #[cfg(test)]
     pub(super) fn build_overlay_json(&self) -> String {
+        self.build_overlay_json_with_max_grid_height(348)
+    }
+
+    pub(super) fn build_overlay_json_with_max_grid_height(&self, max_grid_height: u32) -> String {
         let pinned_items: Vec<OverlayAppItem<'_>> = self
             .pinned_apps
             .iter()
@@ -1045,6 +1050,7 @@ impl AppController {
             theme: &self.theme,
             collapsed: self.overlay_collapsed,
             using_fallback,
+            max_grid_height,
             apps,
         };
         serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())

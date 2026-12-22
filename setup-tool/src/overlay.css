@@ -207,7 +207,7 @@ html, body {
   display: grid;
   grid-template-columns: repeat(var(--cols, 3), minmax(72px, 1fr));
   gap: 7px;
-  max-height: 348px;
+  max-height: var(--grid-max-h, 348px);
   overflow-y: auto;
   padding: 9px;
 }

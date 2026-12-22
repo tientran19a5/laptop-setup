@@ -235,59 +235,80 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
     };
 
     let mut desktop_overlay: Option<overlay::DesktopOverlay> = if !setup_mode && controller.overlay_enabled {
-        let saved_pos = prefs.overlay_x.zip(prefs.overlay_y);
+        let saved_placement = overlay::OverlayPlacement::from_prefs(&prefs);
         overlay::DesktopOverlay::create(
             &event_loop,
             &mut web_context,
             &proxy,
             &controller.lang,
             &controller.theme,
-            saved_pos,
+            saved_placement,
             controller.overlay_collapsed,
         )
     } else {
         None
     };
-    let mut pending_pos_save: Option<(i32, i32, Instant)> = None;
+    let mut pending_placement_save: Option<(overlay::OverlayPlacement, Instant)> = None;
+    let mut overlay_reveal_deadline: Option<Instant> = None;
 
-    let flush_overlay_pos = |pending: &mut Option<(i32, i32, Instant)>,
-                             ov: &Option<overlay::DesktopOverlay>,
-                             prefs: &mut crate::i18n::Prefs| {
-        if let Some((x, y, _)) = pending.take() {
-            if prefs.overlay_x != Some(x) || prefs.overlay_y != Some(y) {
-                prefs.overlay_x = Some(x);
-                prefs.overlay_y = Some(y);
+    let save_overlay_placement =
+        |p: overlay::OverlayPlacement, prefs: &mut crate::i18n::Prefs| {
+            let new_work = p.work_rect.map(|(l, t, r, b)| [l, t, r, b]);
+            if prefs.overlay_x != Some(p.x)
+                || prefs.overlay_y != Some(p.y)
+                || prefs.overlay_rel_x != p.rel_x
+                || prefs.overlay_rel_y != p.rel_y
+                || prefs.overlay_work_rect != new_work
+            {
+                p.write_to_prefs(prefs);
                 crate::i18n::save_prefs(prefs);
             }
-        } else if let Some(ref o) = ov {
-            if let Some((x, y)) = o.current_position() {
-                if prefs.overlay_x != Some(x) || prefs.overlay_y != Some(y) {
-                    prefs.overlay_x = Some(x);
-                    prefs.overlay_y = Some(y);
-                    crate::i18n::save_prefs(prefs);
+        };
+
+    let flush_overlay_pos =
+        move |pending: &mut Option<(overlay::OverlayPlacement, Instant)>,
+              ov: &Option<overlay::DesktopOverlay>,
+              prefs: &mut crate::i18n::Prefs| {
+            if let Some((p, _)) = pending.take() {
+                save_overlay_placement(p, prefs);
+            } else if let Some(ref o) = ov {
+                if let Some(p) = o.capture_current_placement() {
+                    save_overlay_placement(p, prefs);
                 }
             }
-        }
-    };
+        };
 
     event_loop.run(move |event, target, control_flow| {
-        if let Some((x, y, deadline)) = pending_pos_save {
+        if let Some((p, deadline)) = pending_placement_save {
             if Instant::now() >= deadline {
-                pending_pos_save = None;
-                if prefs.overlay_x != Some(x) || prefs.overlay_y != Some(y) {
-                    prefs.overlay_x = Some(x);
-                    prefs.overlay_y = Some(y);
-                    crate::i18n::save_prefs(&prefs);
+                pending_placement_save = None;
+                save_overlay_placement(p, &mut prefs);
+            }
+        }
+
+        if let Some(rd) = overlay_reveal_deadline {
+            if Instant::now() >= rd {
+                overlay_reveal_deadline = None;
+                if controller.overlay_enabled {
+                    if let Some(ref mut ov) = desktop_overlay {
+                        if ov.ready && !ov.visible {
+                            ov.set_visible(true);
+                        }
+                    }
                 }
             }
         }
 
-        let next_deadline = match (shown, pending_pos_save) {
-            (false, Some((_, _, pd))) => Some(show_deadline.min(pd)),
-            (false, None) => Some(show_deadline),
-            (true, Some((_, _, pd))) => Some(pd),
-            (true, None) => None,
-        };
+        let mut next_deadline: Option<Instant> = None;
+        if !shown {
+            next_deadline = Some(show_deadline);
+        }
+        if let Some((_, pd)) = pending_placement_save {
+            next_deadline = Some(next_deadline.map_or(pd, |d| d.min(pd)));
+        }
+        if let Some(rd) = overlay_reveal_deadline {
+            next_deadline = Some(next_deadline.map_or(rd, |d| d.min(rd)));
+        }
         *control_flow = match next_deadline {
             Some(d) => ControlFlow::WaitUntil(d),
             None => ControlFlow::Wait,
@@ -300,8 +321,15 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
             window.set_visible(true);
             window.set_focus();
             crate::tray::bring_window_to_front(window.hwnd() as crate::win32::HWND);
-            *control_flow = match pending_pos_save {
-                Some((_, _, pd)) => ControlFlow::WaitUntil(pd),
+            let mut d_opt: Option<Instant> = None;
+            if let Some((_, pd)) = pending_placement_save {
+                d_opt = Some(pd);
+            }
+            if let Some(rd) = overlay_reveal_deadline {
+                d_opt = Some(d_opt.map_or(rd, |d| d.min(rd)));
+            }
+            *control_flow = match d_opt {
+                Some(d) => ControlFlow::WaitUntil(d),
                 None => ControlFlow::Wait,
             };
         }
@@ -342,7 +370,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                 crate::installer::set_window_visible(false);
                                 window.set_visible(false);
                             } else {
-                                flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                                flush_overlay_pos(&mut pending_placement_save, &desktop_overlay, &mut prefs);
                                 if let Some(ref mut ov) = desktop_overlay {
                                     ov.set_visible(false);
                                 }
@@ -364,18 +392,45 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                 {
                     match win_event {
                         WindowEvent::Moved(pos) => {
-                            if desktop_overlay.as_ref().is_some_and(|ov| ov.visible) {
-                                pending_pos_save = Some((
-                                    pos.x,
-                                    pos.y,
-                                    Instant::now() + Duration::from_millis(350),
-                                ));
+                            if let Some(ref ov) = desktop_overlay {
+                                if ov.visible
+                                    && ov.has_initial_layout
+                                    && !ov.dragging
+                                    && overlay::is_valid_window_pos(pos.x, pos.y)
+                                {
+                                    if let Some(p) = ov.capture_current_placement() {
+                                        pending_placement_save = Some((
+                                            p,
+                                            Instant::now() + Duration::from_millis(350),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        WindowEvent::Focused(false) => {
+                            if let Some(ref mut ov) = desktop_overlay {
+                                if controller.overlay_enabled {
+                                    ov.ensure_desktop_layer();
+                                }
+                            }
+                        }
+                        WindowEvent::ScaleFactorChanged { .. } => {
+                            if let Some(ref mut ov) = desktop_overlay {
+                                ov.adapt_to_screen();
+                                if ov.ready {
+                                    ov.apply_state(
+                                        &controller.build_overlay_json_with_max_grid_height(
+                                            ov.max_grid_height(),
+                                        ),
+                                    );
+                                }
                             }
                         }
                         WindowEvent::CloseRequested => {
                             controller.overlay_enabled = false;
                             prefs.overlay_enabled = Some(false);
-                            flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                            overlay_reveal_deadline = None;
+                            flush_overlay_pos(&mut pending_placement_save, &desktop_overlay, &mut prefs);
                             crate::i18n::save_prefs(&prefs);
                             if let Some(ref mut ov) = desktop_overlay {
                                 ov.set_visible(false);
@@ -413,27 +468,37 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                         controller.overlay_enabled = next_enabled;
                         prefs.overlay_enabled = Some(next_enabled);
                         if !next_enabled {
-                            flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                            overlay_reveal_deadline = None;
+                            flush_overlay_pos(&mut pending_placement_save, &desktop_overlay, &mut prefs);
                         }
                         crate::i18n::save_prefs(&prefs);
 
                         if next_enabled {
                             if desktop_overlay.is_none() {
-                                let saved_pos = prefs.overlay_x.zip(prefs.overlay_y);
+                                let saved_placement = overlay::OverlayPlacement::from_prefs(&prefs);
                                 desktop_overlay = overlay::DesktopOverlay::create(
                                     target,
                                     &mut web_context,
                                     &proxy,
                                     &controller.lang,
                                     &controller.theme,
-                                    saved_pos,
+                                    saved_placement,
                                     controller.overlay_collapsed,
                                 );
                             }
                             if let Some(ref mut ov) = desktop_overlay {
                                 if ov.ready {
-                                    ov.apply_state(&controller.build_overlay_json());
-                                    ov.set_visible(true);
+                                    ov.apply_state(
+                                        &controller.build_overlay_json_with_max_grid_height(
+                                            ov.max_grid_height(),
+                                        ),
+                                    );
+                                    if ov.has_initial_layout {
+                                        ov.set_visible(true);
+                                    } else {
+                                        overlay_reveal_deadline =
+                                            Some(Instant::now() + Duration::from_millis(250));
+                                    }
                                 }
                             }
                         } else if let Some(ref mut ov) = desktop_overlay {
@@ -448,9 +513,27 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                             webview.evaluate_script(&format!("window.__applyState({});", json));
                     }
                 }
+                crate::tray::TrayAction::DisplayChanged => {
+                    if let Some(ref mut ov) = desktop_overlay {
+                        ov.adapt_to_screen();
+                        if ov.ready {
+                            ov.apply_state(
+                                &controller
+                                    .build_overlay_json_with_max_grid_height(ov.max_grid_height()),
+                            );
+                        }
+                    }
+                }
+                crate::tray::TrayAction::DesktopZOrderSync => {
+                    if controller.overlay_enabled {
+                        if let Some(ref mut ov) = desktop_overlay {
+                            ov.ensure_desktop_layer();
+                        }
+                    }
+                }
                 crate::tray::TrayAction::TaskbarRecreated => {
                     if let Some(ref mut ov) = desktop_overlay {
-                        ov.reattach_desktop_owner();
+                        ov.adapt_to_screen();
                         if controller.overlay_enabled && ov.ready {
                             ov.set_visible(true);
                         }
@@ -462,12 +545,15 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
                     if let Some(ref ov) = desktop_overlay {
                         if ov.ready {
-                            ov.apply_state(&controller.build_overlay_json());
+                            ov.apply_state(
+                                &controller
+                                    .build_overlay_json_with_max_grid_height(ov.max_grid_height()),
+                            );
                         }
                     }
                 }
                 crate::tray::TrayAction::Exit => {
-                    flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                    flush_overlay_pos(&mut pending_placement_save, &desktop_overlay, &mut prefs);
                     if let Some(ref mut ov) = desktop_overlay {
                         ov.set_visible(false);
                     }
@@ -487,9 +573,18 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                         OverlayIpcCommand::Ready => {
                             if let Some(ref mut ov) = desktop_overlay {
                                 ov.ready = true;
-                                ov.apply_state(&controller.build_overlay_json());
+                                ov.apply_state(
+                                    &controller.build_overlay_json_with_max_grid_height(
+                                        ov.max_grid_height(),
+                                    ),
+                                );
                                 if controller.overlay_enabled {
-                                    ov.set_visible(true);
+                                    if ov.has_initial_layout {
+                                        ov.set_visible(true);
+                                    } else {
+                                        overlay_reveal_deadline =
+                                            Some(Instant::now() + Duration::from_millis(250));
+                                    }
                                 }
                             }
                         }
@@ -500,13 +595,20 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                                 .evaluate_script(&format!("window.__applyState({});", json));
                             if let Some(ref ov) = desktop_overlay {
                                 if ov.ready {
-                                    ov.apply_state(&controller.build_overlay_json());
+                                    ov.apply_state(
+                                        &controller.build_overlay_json_with_max_grid_height(
+                                            ov.max_grid_height(),
+                                        ),
+                                    );
                                 }
                             }
                         }
                         OverlayIpcCommand::StartDrag => {
-                            if let Some(ref ov) = desktop_overlay {
-                                let _ = ov.window.drag_window();
+                            if let Some(ref mut ov) = desktop_overlay {
+                                if let Some(p) = ov.start_native_drag() {
+                                    pending_placement_save = None;
+                                    save_overlay_placement(p, &mut prefs);
+                                }
                             }
                         }
                         OverlayIpcCommand::SetCollapsed { collapsed } => {
@@ -515,18 +617,25 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                             crate::i18n::save_prefs(&prefs);
                             if let Some(ref ov) = desktop_overlay {
                                 if ov.ready {
-                                    ov.apply_state(&controller.build_overlay_json());
+                                    ov.apply_state(
+                                        &controller.build_overlay_json_with_max_grid_height(
+                                            ov.max_grid_height(),
+                                        ),
+                                    );
                                 }
                             }
                         }
                         OverlayIpcCommand::Resize { width, height } => {
                             if let Some(ref mut ov) = desktop_overlay {
-                                if let Some((nx, ny)) = ov.resize_anchored(width, height) {
-                                    pending_pos_save = Some((
-                                        nx,
-                                        ny,
+                                if let Some(p) = ov.resize_anchored(width, height) {
+                                    pending_placement_save = Some((
+                                        p,
                                         Instant::now() + Duration::from_millis(350),
                                     ));
+                                }
+                                if controller.overlay_enabled && !ov.visible {
+                                    overlay_reveal_deadline = None;
+                                    ov.set_visible(true);
                                 }
                             }
                         }
@@ -560,7 +669,8 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                         OverlayIpcCommand::HideOverlay => {
                             controller.overlay_enabled = false;
                             prefs.overlay_enabled = Some(false);
-                            flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                            overlay_reveal_deadline = None;
+                            flush_overlay_pos(&mut pending_placement_save, &desktop_overlay, &mut prefs);
                             crate::i18n::save_prefs(&prefs);
                             if let Some(ref mut ov) = desktop_overlay {
                                 ov.set_visible(false);
@@ -578,7 +688,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
             Event::UserEvent(UserEvent::WorkerWake) => {
                 if controller.drain_worker_events() {
                     if controller.should_exit {
-                        flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                        flush_overlay_pos(&mut pending_placement_save, &desktop_overlay, &mut prefs);
                         if let Some(ref mut ov) = desktop_overlay {
                             ov.set_visible(false);
                         }
@@ -615,7 +725,10 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
                     if let Some(ref ov) = desktop_overlay {
                         if ov.ready {
-                            ov.apply_state(&controller.build_overlay_json());
+                            ov.apply_state(
+                                &controller
+                                    .build_overlay_json_with_max_grid_height(ov.max_grid_height()),
+                            );
                         }
                     }
                 }
@@ -644,28 +757,38 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     if sync_overlay && !setup_mode {
                         if controller.overlay_enabled {
                             if desktop_overlay.is_none() {
-                                let saved_pos = prefs.overlay_x.zip(prefs.overlay_y);
+                                let saved_placement = overlay::OverlayPlacement::from_prefs(&prefs);
                                 desktop_overlay = overlay::DesktopOverlay::create(
                                     target,
                                     &mut web_context,
                                     &proxy,
                                     &controller.lang,
                                     &controller.theme,
-                                    saved_pos,
+                                    saved_placement,
                                     controller.overlay_collapsed,
                                 );
                             }
                             if let Some(ref mut ov) = desktop_overlay {
                                 if ov.ready {
-                                    ov.apply_state(&controller.build_overlay_json());
+                                    ov.apply_state(
+                                        &controller.build_overlay_json_with_max_grid_height(
+                                            ov.max_grid_height(),
+                                        ),
+                                    );
                                     if !ov.visible {
-                                        ov.set_visible(true);
+                                        if ov.has_initial_layout {
+                                            ov.set_visible(true);
+                                        } else {
+                                            overlay_reveal_deadline =
+                                                Some(Instant::now() + Duration::from_millis(250));
+                                        }
                                     }
                                 }
                             }
                         } else if desktop_overlay.as_ref().is_some_and(|ov| ov.visible) {
+                            overlay_reveal_deadline = None;
                             flush_overlay_pos(
-                                &mut pending_pos_save,
+                                &mut pending_placement_save,
                                 &desktop_overlay,
                                 &mut prefs,
                             );
@@ -675,6 +798,9 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                         }
                     }
                 }
+            }
+            Event::LoopDestroyed => {
+                flush_overlay_pos(&mut pending_placement_save, &desktop_overlay, &mut prefs);
             }
             _ => {}
         }

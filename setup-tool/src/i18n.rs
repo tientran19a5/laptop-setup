@@ -54,6 +54,12 @@ pub struct Prefs {
     pub overlay_x: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay_y: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_rel_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_rel_y: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_work_rect: Option<[i32; 4]>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -203,6 +209,9 @@ mod tests {
             overlay_collapsed: Some(true),
             overlay_x: Some(120),
             overlay_y: Some(40),
+            overlay_rel_x: Some(0.1),
+            overlay_rel_y: Some(0.05),
+            overlay_work_rect: Some([0, 0, 1920, 1032]),
         };
         let json = serde_json::to_string(&populated).unwrap();
         let back: Prefs = serde_json::from_str(&json).unwrap();
@@ -241,6 +250,9 @@ mod tests {
         assert_eq!(legacy.overlay_collapsed, None);
         assert_eq!(legacy.overlay_x, None);
         assert_eq!(legacy.overlay_y, None);
+        assert_eq!(legacy.overlay_rel_x, None);
+        assert_eq!(legacy.overlay_rel_y, None);
+        assert_eq!(legacy.overlay_work_rect, None);
         assert!(resolve_overlay_enabled(&legacy));
         assert!(!resolve_overlay_collapsed(&legacy));
 
@@ -249,6 +261,9 @@ mod tests {
             overlay_collapsed: Some(true),
             overlay_x: Some(1440),
             overlay_y: Some(24),
+            overlay_rel_x: Some(0.88),
+            overlay_rel_y: Some(0.03),
+            overlay_work_rect: Some([0, 0, 1920, 1032]),
             ..Default::default()
         };
         assert!(!resolve_overlay_enabled(&p));
@@ -259,5 +274,8 @@ mod tests {
         assert_eq!(back.overlay_collapsed, Some(true));
         assert_eq!(back.overlay_x, Some(1440));
         assert_eq!(back.overlay_y, Some(24));
+        assert_eq!(back.overlay_rel_x, Some(0.88));
+        assert_eq!(back.overlay_rel_y, Some(0.03));
+        assert_eq!(back.overlay_work_rect, Some([0, 0, 1920, 1032]));
     }
 }

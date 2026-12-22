@@ -91,6 +91,10 @@
     document.documentElement.lang = curLang;
     document.documentElement.dataset.theme = state.theme === 'light' ? 'light' : 'dark';
 
+    if (typeof state.max_grid_height === 'number' && state.max_grid_height >= 120) {
+      document.documentElement.style.setProperty('--grid-max-h', Math.round(state.max_grid_height) + 'px');
+    }
+
     const pill = document.getElementById('pill-shell');
     const dock = document.getElementById('dock-shell');
     const collapsed = !!state.collapsed;
@@ -149,6 +153,7 @@
   document.getElementById('dock-head').addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     if (e.target.closest('button')) return;
+    e.preventDefault();
     send({ cmd: 'start_drag' });
   });
 
@@ -179,6 +184,10 @@
     if (!pillDragged) {
       send({ cmd: 'set_collapsed', collapsed: false });
     }
+  });
+  window.addEventListener('pointercancel', () => {
+    pillDown = false;
+    pillDragged = false;
   });
 
   document.getElementById('btn-collapse').addEventListener('click', () => {

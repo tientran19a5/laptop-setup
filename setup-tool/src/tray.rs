@@ -25,11 +25,19 @@ type ATOM = u16;
 const WM_NULL: UINT = 0x0000;
 const WM_DESTROY: UINT = 0x0002;
 const WM_CLOSE: UINT = 0x0010;
+const WM_SETTINGCHANGE: UINT = 0x001A;
 const WM_CONTEXTMENU: UINT = 0x007B;
+const WM_DISPLAYCHANGE: UINT = 0x007E;
 const WM_NCDESTROY: UINT = 0x0082;
+const WM_TIMER: UINT = 0x0113;
 const WM_LBUTTONUP: UINT = 0x0202;
 const WM_LBUTTONDBLCLK: UINT = 0x0203;
 const WM_RBUTTONUP: UINT = 0x0205;
+const SPI_SETWORKAREA: WPARAM = 0x002F;
+const EVENT_SYSTEM_FOREGROUND: DWORD = 0x0003;
+const EVENT_SYSTEM_MINIMIZEEND: DWORD = 0x0017;
+const WINEVENT_OUTOFCONTEXT: DWORD = 0x0000;
+const TIMER_ZORDER_RECHECK: usize = 1;
 const WM_APP: UINT = 0x8000;
 const WM_HOTKEY: UINT = 0x0312;
 const WM_TRAYICON: UINT = WM_APP + 1;
@@ -244,6 +252,27 @@ extern "system" {
     ) -> BOOL;
     fn RegisterHotKey(hWnd: HWND, id: i32, fsModifiers: UINT, vk: UINT) -> BOOL;
     fn UnregisterHotKey(hWnd: HWND, id: i32) -> BOOL;
+    fn SetWinEventHook(
+        eventMin: DWORD,
+        eventMax: DWORD,
+        hmodWinEventProc: HINSTANCE,
+        pfnWinEventProc: unsafe extern "system" fn(
+            HANDLE,
+            DWORD,
+            HWND,
+            i32,
+            i32,
+            DWORD,
+            DWORD,
+        ),
+        idProcess: DWORD,
+        idThread: DWORD,
+        dwFlags: DWORD,
+    ) -> HANDLE;
+    fn UnhookWinEvent(hWinEventHook: HANDLE) -> BOOL;
+    fn SetTimer(hWnd: HWND, nIDEvent: usize, uElapse: UINT, lpTimerFunc: *const c_void) -> usize;
+    fn KillTimer(hWnd: HWND, uIDEvent: usize) -> BOOL;
+    fn GetClassNameW(hWnd: HWND, lpClassName: *mut u16, nMaxCount: i32) -> i32;
 }
 
 #[link(name = "shell32")]
@@ -277,6 +306,8 @@ pub enum TrayAction {
     ShowWindow,
     ToggleOverlay,
     TaskbarRecreated,
+    DisplayChanged,
+    DesktopZOrderSync,
     LaunchApp(String),
     Exit,
 }
@@ -288,11 +319,53 @@ pub struct TrayMenuState {
     pub pinned: Vec<(String, String, bool)>,
 }
 
+thread_local! {
+    static TRAY_HOOK_HWND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
 struct TrayContext {
     state: Arc<Mutex<TrayMenuState>>,
     on_action: Box<dyn Fn(TrayAction) + Send + Sync>,
     hicon: HICON,
     taskbar_created_msg: UINT,
+    fg_hook: HANDLE,
+    min_end_hook: HANDLE,
+}
+
+unsafe extern "system" fn win_event_proc(
+    _hook: HANDLE,
+    _event: DWORD,
+    hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _id_event_thread: DWORD,
+    _event_time: DWORD,
+) {
+    let tray_raw = TRAY_HOOK_HWND.with(|c| c.get());
+    if tray_raw == 0 {
+        return;
+    }
+    let tray_hwnd = tray_raw as HWND;
+    let ctx_ptr = GetWindowLongPtrW(tray_hwnd, GWLP_USERDATA) as *mut TrayContext;
+    if ctx_ptr.is_null() {
+        return;
+    }
+    let ctx = &*ctx_ptr;
+    (ctx.on_action)(TrayAction::DesktopZOrderSync);
+
+    if !hwnd.is_null() {
+        let mut buf = [0u16; 64];
+        let len = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if len > 0 {
+            let cls = String::from_utf16_lossy(&buf[..len as usize]);
+            if matches!(
+                cls.as_str(),
+                "Progman" | "WorkerW" | "SHELLDLL_DefView" | "Shell_TrayWnd"
+            ) {
+                let _ = SetTimer(tray_hwnd, TIMER_ZORDER_RECHECK, 120, null());
+            }
+        }
+    }
 }
 
 pub struct TrayHandle {
@@ -363,11 +436,33 @@ impl TrayHandle {
             let taskbar_msg_w = to_wide("TaskbarCreated");
             let taskbar_created_msg = RegisterWindowMessageW(taskbar_msg_w.as_ptr());
 
+            TRAY_HOOK_HWND.with(|c| c.set(hwnd as isize));
+            let fg_hook = SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                null_mut(),
+                win_event_proc,
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            let min_end_hook = SetWinEventHook(
+                EVENT_SYSTEM_MINIMIZEEND,
+                EVENT_SYSTEM_MINIMIZEEND,
+                null_mut(),
+                win_event_proc,
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+
             let ctx = Box::new(TrayContext {
                 state: thread_state,
                 on_action: Box::new(on_action),
                 hicon,
                 taskbar_created_msg,
+                fg_hook,
+                min_end_hook,
             });
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(ctx) as isize);
 
@@ -550,7 +645,32 @@ unsafe extern "system" fn tray_wnd_proc(
                 (ctx.on_action)(TrayAction::Exit);
                 return 0;
             }
+            WM_DISPLAYCHANGE => {
+                (ctx.on_action)(TrayAction::DisplayChanged);
+                return 0;
+            }
+            WM_SETTINGCHANGE => {
+                if wparam == 0 || wparam == SPI_SETWORKAREA {
+                    (ctx.on_action)(TrayAction::DisplayChanged);
+                }
+                return 0;
+            }
+            WM_TIMER => {
+                if wparam == TIMER_ZORDER_RECHECK {
+                    let _ = KillTimer(hwnd, TIMER_ZORDER_RECHECK);
+                    (ctx.on_action)(TrayAction::DesktopZOrderSync);
+                }
+                return 0;
+            }
             WM_CLOSE => {
+                let _ = KillTimer(hwnd, TIMER_ZORDER_RECHECK);
+                if !ctx.fg_hook.is_null() {
+                    let _ = UnhookWinEvent(ctx.fg_hook);
+                }
+                if !ctx.min_end_hook.is_null() {
+                    let _ = UnhookWinEvent(ctx.min_end_hook);
+                }
+                TRAY_HOOK_HWND.with(|c| c.set(0));
                 let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE_OVERLAY);
                 remove_tray_icon(hwnd);
                 if !ctx.hicon.is_null() {
