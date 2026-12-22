@@ -11,11 +11,6 @@ use std::time::{Duration, Instant};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const GIT_INFO_REFS_URLS: &[&str] = &[
-    "https://github.com/tientran19a5/laptop-setup/info/refs?service=git-upload-pack",
-    "https://github.com/tientran19a5/laptop/info/refs?service=git-upload-pack",
-];
-
 const REPO_SLUGS: &[&str] = &["tientran19a5/laptop-setup", "tientran19a5/laptop"];
 
 static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -23,8 +18,8 @@ static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 
 struct CheckCache {
     last_checked_at: Option<Instant>,
-    last_evaluated_commit: Option<String>,
-    detected_commit: Option<String>,
+    last_notified_version: Option<String>,
+    detected_release_version: Option<String>,
 }
 
 fn cache() -> &'static Mutex<CheckCache> {
@@ -32,8 +27,8 @@ fn cache() -> &'static Mutex<CheckCache> {
     CACHE.get_or_init(|| {
         Mutex::new(CheckCache {
             last_checked_at: None,
-            last_evaluated_commit: None,
-            detected_commit: None,
+            last_notified_version: None,
+            detected_release_version: None,
         })
     })
 }
@@ -106,30 +101,8 @@ fn staging_in_target_dir(target_exe: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Parses `version = "X.Y.Z"` from `Cargo.toml` text.
-pub fn parse_cargo_toml_version(toml_text: &str) -> Option<String> {
-    let mut in_package = false;
-    for line in toml_text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') {
-            in_package = trimmed == "[package]";
-            continue;
-        }
-        if in_package {
-            if let Some(rest) = trimmed.strip_prefix("version") {
-                let after_eq = rest.trim_start().strip_prefix('=')?.trim();
-                let unquoted = after_eq.strip_prefix('"')?.split('"').next()?.trim();
-                if !unquoted.is_empty() {
-                    return Some(unquoted.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
 pub fn parse_semver(v: &str) -> Option<(u32, u32, u32)> {
-    let clean = v.trim().trim_start_matches('v');
+    let clean = v.trim().trim_start_matches(['v', 'V']);
     let mut parts = clean.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next().unwrap_or("0").parse().ok()?;
@@ -144,152 +117,106 @@ pub fn parse_semver(v: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-/// Extracts the 40-char commit SHA of `refs/heads/main` from a Git smart-HTTP `info/refs` response.
-pub fn extract_main_head_sha(refs_text: &str) -> Option<String> {
-    for line in refs_text.lines() {
+/// Extracts a normalized semver string (without leading `v`) from a GitHub `/releases/latest` redirect `Location:` header.
+pub fn parse_release_tag_from_headers(headers: &str) -> Option<String> {
+    for line in headers.lines() {
         let trimmed = line.trim();
-        if let Some(before_ref) = trimmed.strip_suffix("refs/heads/main") {
-            let token = before_ref.trim();
-            // Pkt-line starts with a 4-hex-char length prefix (e.g. `003d<40-char-sha>`).
-            if token.len() >= 40 {
-                let candidate = &token[token.len() - 40..];
-                if candidate.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Some(candidate.to_ascii_lowercase());
-                }
-            }
+        let Some((name, value)) = trimmed.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("location") {
+            continue;
+        }
+        let loc = value.trim();
+        let Some((_, after_tag)) = loc.split_once("/releases/tag/") else {
+            continue;
+        };
+        let tag = after_tag
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/')
+            .trim();
+        let ver = tag.trim_start_matches(['v', 'V']);
+        if !ver.is_empty() && parse_semver(ver).is_some() {
+            return Some(ver.to_string());
         }
     }
     None
 }
 
-/// Pure-Rust Git blob SHA-1 (`SHA1("blob <len>\0" + data)`), matching GitHub's Contents API `sha`.
-pub fn git_blob_sha1_hex(data: &[u8]) -> String {
-    let header = format!("blob {}\0", data.len());
-    let mut hasher = Sha1::new();
-    hasher.update(header.as_bytes());
-    hasher.update(data);
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(40);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{:02x}", b);
-    }
-    hex
+pub fn should_notify_update(last_notified: Option<&str>, remote_ver: &str, force: bool) -> bool {
+    force || last_notified != Some(remote_ver)
 }
 
-struct Sha1 {
-    state: [u32; 5],
-    buf: [u8; 64],
-    buf_len: usize,
-    total_len: u64,
+pub fn is_downloaded_version_valid(
+    downloaded_ver: Option<&str>,
+    current_ver: &str,
+    expected_ver: Option<&str>,
+) -> bool {
+    let Some(dl_sem) = downloaded_ver.and_then(parse_semver) else {
+        return false;
+    };
+    let cur_sem = parse_semver(current_ver).unwrap_or((0, 0, 0));
+    if dl_sem <= cur_sem {
+        return false;
+    }
+    if let Some(exp_sem) = expected_ver.and_then(parse_semver) {
+        if dl_sem < exp_sem {
+            return false;
+        }
+    }
+    true
 }
 
-impl Sha1 {
-    fn new() -> Self {
-        Self {
-            state: [
-                0x6745_2301,
-                0xEFCD_AB89,
-                0x98BA_DCFE,
-                0x1032_5476,
-                0xC3D2_E1F0,
-            ],
-            buf: [0u8; 64],
-            buf_len: 0,
-            total_len: 0,
-        }
+fn fetch_headers_with_curl(url: &str) -> Option<String> {
+    let out = Command::new("curl.exe")
+        .args([
+            "-sI",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--connect-timeout",
+            "8",
+            "-H",
+            "User-Agent: laptop-setup-updater",
+            "-H",
+            "Cache-Control: no-cache",
+            url,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+
+    if !out.status.success() {
+        return None;
     }
+    Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
 
-    fn update(&mut self, mut input: &[u8]) {
-        self.total_len += input.len() as u64;
-        while !input.is_empty() {
-            let space = 64 - self.buf_len;
-            let take = space.min(input.len());
-            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&input[..take]);
-            self.buf_len += take;
-            input = &input[take..];
-            if self.buf_len == 64 {
-                let block = self.buf;
-                self.process_block(&block);
-                self.buf_len = 0;
-            }
-        }
-    }
-
-    fn finalize(mut self) -> [u8; 20] {
-        let bit_len = self.total_len * 8;
-        self.buf[self.buf_len] = 0x80;
-        self.buf_len += 1;
-
-        if self.buf_len > 56 {
-            for b in &mut self.buf[self.buf_len..64] {
-                *b = 0;
-            }
-            let block = self.buf;
-            self.process_block(&block);
-            self.buf_len = 0;
-        }
-
-        for b in &mut self.buf[self.buf_len..56] {
-            *b = 0;
-        }
-        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
-        let last_block = self.buf;
-        self.process_block(&last_block);
-
-        let mut out = [0u8; 20];
-        for (i, word) in self.state.iter().enumerate() {
-            out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
-        }
-        out
-    }
-
-    fn process_block(&mut self, block: &[u8; 64]) {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[i * 4],
-                block[i * 4 + 1],
-                block[i * 4 + 2],
-                block[i * 4 + 3],
-            ]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-
-        let mut a = self.state[0];
-        let mut b = self.state[1];
-        let mut c = self.state[2];
-        let mut d = self.state[3];
-        let mut e = self.state[4];
-
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-
-        self.state[0] = self.state[0].wrapping_add(a);
-        self.state[1] = self.state[1].wrapping_add(b);
-        self.state[2] = self.state[2].wrapping_add(c);
-        self.state[3] = self.state[3].wrapping_add(d);
-        self.state[4] = self.state[4].wrapping_add(e);
-    }
+fn url_head_ok_with_curl(url: &str) -> bool {
+    let Ok(out) = Command::new("curl.exe")
+        .args([
+            "-sI",
+            "-L",
+            "--fail",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--connect-timeout",
+            "8",
+            "-H",
+            "User-Agent: laptop-setup-updater",
+            "-H",
+            "Cache-Control: no-cache",
+            url,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return false;
+    };
+    out.status.success()
 }
 
 fn fetch_text_with_curl(url: &str) -> Option<String> {
@@ -316,17 +243,6 @@ fn fetch_text_with_curl(url: &str) -> Option<String> {
         return None;
     }
     Some(String::from_utf8_lossy(&out.stdout).to_string())
-}
-
-fn fetch_live_main_commit_sha() -> Option<String> {
-    for &url in GIT_INFO_REFS_URLS {
-        if let Some(body) = fetch_text_with_curl(url) {
-            if let Some(sha) = extract_main_head_sha(&body) {
-                return Some(sha);
-            }
-        }
-    }
-    None
 }
 
 /// Pure-Rust SHA-256 (FIPS 180-4) hex digest for verifying GitHub Release assets against `SHA256SUMS.txt`.
@@ -406,7 +322,6 @@ pub fn sha256_hex(data: &[u8]) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateChecksum {
     Sha256(String),
-    GitBlobSha1(String),
 }
 
 /// Parses a `SHA256SUMS.txt` file (`<64-hex>  <filename>`) into lowercase `filename -> sha256`.
@@ -435,7 +350,7 @@ pub fn update_poll_interval(window_visible: bool) -> Duration {
     }
 }
 
-/// Starts a lightweight background watcher that polls Git `refs/heads/main` (~180 bytes, zero API rate limit),
+/// Starts a lightweight background watcher that checks GitHub `/releases/latest` (zero API rate limit),
 /// slowing down automatically when hidden in the system tray.
 pub fn start_background_update_watcher(bus: EventBus) {
     if WATCHER_STARTED.swap(true, Ordering::SeqCst) {
@@ -454,54 +369,68 @@ pub fn start_background_update_watcher(bus: EventBus) {
     });
 }
 
-/// Triggers an asynchronous self-update check (`force = true` bypasses the commit-cache & cooldown, used on Rescan).
+/// Triggers an asynchronous self-update check (`force = true` bypasses the notification cache & cooldown, used on Rescan).
 pub fn check_self_update_async(bus: EventBus, force: bool) {
     std::thread::spawn(move || {
         check_self_update_internal(&bus, force);
     });
 }
 
-pub fn parse_release_dir_shas(json: &str) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(json)
-    else {
-        return map;
-    };
-    for item in items {
-        let Some(obj) = item.as_object() else {
-            continue;
-        };
-        let Some(name) = obj.get("name").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let Some(sha) = obj.get("sha").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
-            map.insert(name.to_ascii_lowercase(), sha.to_ascii_lowercase());
-        }
-    }
-    map
+fn release_asset_name(version: &str) -> String {
+    format!(
+        "LaptopSetup-v{}-win-x64.exe",
+        version.trim().trim_start_matches(['v', 'V'])
+    )
 }
 
-fn fetch_release_dir_shas(git_ref: &str) -> HashMap<String, String> {
+struct PublishedRelease {
+    version: String,
+    sha256: String,
+}
+
+fn fetch_latest_published_release(min_exclusive_semver: (u32, u32, u32)) -> Option<PublishedRelease> {
     for &slug in REPO_SLUGS {
-        let api_url = format!(
-            "https://api.github.com/repos/{}/contents/release?ref={}",
-            slug, git_ref
-        );
-        if let Some(api_json) = fetch_text_with_curl(&api_url) {
-            let map = parse_release_dir_shas(&api_json);
-            if !map.is_empty() {
-                return map;
-            }
+        let latest_url = format!("https://github.com/{}/releases/latest", slug);
+        let Some(headers) = fetch_headers_with_curl(&latest_url) else {
+            continue;
+        };
+        let Some(ver) = parse_release_tag_from_headers(&headers) else {
+            continue;
+        };
+        let Some(r_sem) = parse_semver(&ver) else {
+            continue;
+        };
+        if r_sem <= min_exclusive_semver {
+            return None;
         }
-    }
-    HashMap::new()
-}
 
-pub fn should_cache_evaluated_commit(remote_ver: Option<&str>) -> bool {
-    remote_ver.is_some()
+        let sums_url = format!(
+            "https://github.com/{}/releases/download/v{}/SHA256SUMS.txt",
+            slug, ver
+        );
+        let Some(sums_txt) = fetch_text_with_curl(&sums_url) else {
+            continue;
+        };
+        let sha_map = parse_sha256sums(&sums_txt);
+        let asset_name = release_asset_name(&ver);
+        let Some(sha256) = sha_map.get(&asset_name.to_ascii_lowercase()).cloned() else {
+            continue;
+        };
+
+        let asset_url = format!(
+            "https://github.com/{}/releases/download/v{}/{}",
+            slug, ver, asset_name
+        );
+        if !url_head_ok_with_curl(&asset_url) {
+            continue;
+        }
+
+        return Some(PublishedRelease {
+            version: ver,
+            sha256,
+        });
+    }
+    None
 }
 
 fn check_self_update_internal(bus: &EventBus, force: bool) {
@@ -530,63 +459,42 @@ fn check_self_update_internal(bus: &EventBus, force: bool) {
         guard.last_checked_at = Some(Instant::now());
     }
 
-    // Step 1: Query real-time Git smart-HTTP ref (~180 bytes, 0s CDN cache lag, 0 REST API quota)
-    let head_sha = fetch_live_main_commit_sha();
-
-    if !force {
-        if let (Some(ref sha), Ok(guard)) = (&head_sha, cache().lock()) {
-            if guard.last_evaluated_commit.as_deref() == Some(sha.as_str()) {
-                return;
-            }
-        }
-    }
-
-    let git_ref = head_sha.as_deref().unwrap_or("main");
     let local_sem = parse_semver(APP_VERSION).unwrap_or((0, 0, 0));
+    let Some(rel) = fetch_latest_published_release(local_sem) else {
+        return;
+    };
 
-    // Step 2: Fetch Cargo.toml at immutable commit SHA (0s CDN lag, 0 REST API quota)
-    let mut remote_ver = None;
-    for &slug in REPO_SLUGS {
-        let url = format!(
-            "https://raw.githubusercontent.com/{}/{}/setup-tool/Cargo.toml",
-            slug, git_ref
+    let notify = {
+        let Ok(mut guard) = cache().lock() else {
+            return;
+        };
+        guard.detected_release_version = Some(rel.version.clone());
+        let should = should_notify_update(
+            guard.last_notified_version.as_deref(),
+            &rel.version,
+            force,
         );
-        if let Some(txt) = fetch_text_with_curl(&url) {
-            if let Some(ver) = parse_cargo_toml_version(&txt) {
-                remote_ver = Some(ver);
-                break;
-            }
+        if should {
+            guard.last_notified_version = Some(rel.version.clone());
         }
-    }
+        should
+    };
 
-    if let Some(ref sha) = head_sha {
-        if let Ok(mut guard) = cache().lock() {
-            guard.detected_commit = Some(sha.clone());
-            if should_cache_evaluated_commit(remote_ver.as_deref()) {
-                guard.last_evaluated_commit = Some(sha.clone());
-            }
-        }
-    }
-
-    if let Some(ref r_ver) = remote_ver {
-        if let Some(r_sem) = parse_semver(r_ver) {
-            if r_sem > local_sem {
-                bus.push(WorkerEvent::Log(crate::tr!(
-                    "✨ Phát hiện bản cập nhật Laptop Setup mới trên GitHub: v{} (hiện tại: v{})",
-                    "✨ A new Laptop Setup version is available on GitHub: v{} (current: v{})",
-                    r_ver,
-                    APP_VERSION
-                )));
-                bus.push(WorkerEvent::SelfUpdateAvailable {
-                    remote_version: format!("v{}", r_ver),
-                });
-            }
-        }
+    if notify {
+        bus.push(WorkerEvent::Log(crate::tr!(
+            "✨ Phát hiện bản cập nhật Laptop Setup mới trên GitHub: v{} (hiện tại: v{})",
+            "✨ A new Laptop Setup version is available on GitHub: v{} (current: v{})",
+            rel.version,
+            APP_VERSION
+        )));
+        bus.push(WorkerEvent::SelfUpdateAvailable {
+            remote_version: format!("v{}", rel.version),
+        });
     }
 }
 
 fn fetch_release_sha256sums(version: &str) -> HashMap<String, String> {
-    let tag = version.trim().trim_start_matches('v');
+    let tag = version.trim().trim_start_matches(['v', 'V']);
     for &slug in REPO_SLUGS {
         let url = format!(
             "https://github.com/{}/releases/download/v{}/SHA256SUMS.txt",
@@ -604,54 +512,34 @@ fn fetch_release_sha256sums(version: &str) -> HashMap<String, String> {
 
 pub fn build_update_candidates(
     remote_ver: Option<&str>,
-    git_ref: &str,
     release_sha256s: &HashMap<String, String>,
-    repo_dir_sha1s: &HashMap<String, String>,
-) -> Vec<(String, Option<UpdateChecksum>)> {
-    let mut candidates = Vec::new();
-    let fallback_sha1 = repo_dir_sha1s
-        .get("laptop-setup.exe")
+) -> Vec<(String, UpdateChecksum)> {
+    let Some(rv) = remote_ver
+        .map(|v| v.trim().trim_start_matches(['v', 'V']))
+        .filter(|v| !v.is_empty())
+    else {
+        return Vec::new();
+    };
+    let asset_name = release_asset_name(rv);
+    let Some(sha256) = release_sha256s
+        .get(&asset_name.to_ascii_lowercase())
         .cloned()
-        .map(UpdateChecksum::GitBlobSha1);
+    else {
+        return Vec::new();
+    };
 
-    // Priority 1: GitHub Releases + SHA-256 verification
-    if let Some(rv) = remote_ver.map(|v| v.trim().trim_start_matches('v')).filter(|v| !v.is_empty())
-    {
-        let asset_name = format!("LaptopSetup-v{}-win-x64.exe", rv);
-        let sha256 = release_sha256s
-            .get(&asset_name.to_ascii_lowercase())
-            .cloned()
-            .map(UpdateChecksum::Sha256);
-        for &slug in REPO_SLUGS {
-            candidates.push((
+    REPO_SLUGS
+        .iter()
+        .map(|&slug| {
+            (
                 format!(
                     "https://github.com/{}/releases/download/v{}/{}",
                     slug, rv, asset_name
                 ),
-                sha256.clone(),
-            ));
-        }
-    }
-
-    // Priority 2: Legacy raw `release/laptop-setup.exe` fallback + Git blob SHA-1 verification
-    for &slug in REPO_SLUGS {
-        candidates.push((
-            format!(
-                "https://raw.githubusercontent.com/{}/{}/release/laptop-setup.exe",
-                slug, git_ref
-            ),
-            fallback_sha1.clone(),
-        ));
-        candidates.push((
-            format!(
-                "https://github.com/{}/raw/{}/release/laptop-setup.exe",
-                slug, git_ref
-            ),
-            fallback_sha1.clone(),
-        ));
-    }
-
-    candidates
+                UpdateChecksum::Sha256(sha256.clone()),
+            )
+        })
+        .collect()
 }
 
 pub fn verify_update_binary_checksum(bytes: &[u8], expected: Option<&UpdateChecksum>) -> bool {
@@ -660,15 +548,8 @@ pub fn verify_update_binary_checksum(bytes: &[u8], expected: Option<&UpdateCheck
     }
     match expected {
         Some(UpdateChecksum::Sha256(h)) => sha256_hex(bytes).eq_ignore_ascii_case(h),
-        Some(UpdateChecksum::GitBlobSha1(h)) => git_blob_sha1_hex(bytes).eq_ignore_ascii_case(h),
         None => true,
     }
-}
-
-#[cfg(test)]
-pub fn verify_update_binary_bytes(bytes: &[u8], expected_sha: Option<&str>) -> bool {
-    let checksum = expected_sha.map(|s| UpdateChecksum::GitBlobSha1(s.to_string()));
-    verify_update_binary_checksum(bytes, checksum.as_ref())
 }
 
 fn verify_update_binary(path: &Path, expected: Option<&UpdateChecksum>) -> bool {
@@ -676,6 +557,19 @@ fn verify_update_binary(path: &Path, expected: Option<&UpdateChecksum>) -> bool 
         return false;
     };
     verify_update_binary_checksum(&bytes, expected)
+}
+
+fn verify_downloaded_update(
+    path: &Path,
+    expected: &UpdateChecksum,
+    current_ver: &str,
+    expected_ver: &str,
+) -> bool {
+    if !verify_update_binary(path, Some(expected)) {
+        return false;
+    }
+    let pe_ver = crate::win32::read_exe_file_version(path);
+    is_downloaded_version_valid(pe_ver.as_deref(), current_ver, Some(expected_ver))
 }
 
 /// Atomically swaps `source_new` into `target_exe` (safe across drives and when `.old` is locked).
@@ -826,39 +720,41 @@ pub fn perform_self_update_async(bus: EventBus) {
             "▶ Downloading the latest Laptop Setup from GitHub..."
         )));
 
-        let git_ref = fetch_live_main_commit_sha()
-            .or_else(|| cache().lock().ok().and_then(|g| g.detected_commit.clone()))
-            .unwrap_or_else(|| "main".to_string());
+        let local_sem = parse_semver(APP_VERSION).unwrap_or((0, 0, 0));
+        let mut target_opt = fetch_latest_published_release(local_sem).map(|rel| {
+            let mut map = HashMap::new();
+            map.insert(release_asset_name(&rel.version).to_ascii_lowercase(), rel.sha256);
+            (rel.version, map)
+        });
 
-        let release_shas = fetch_release_dir_shas(&git_ref);
-        let temp_str = temp_new.to_string_lossy().to_string();
-        let mut downloaded = false;
-
-        // Resolve latest version from Cargo.toml at immutable commit SHA
-        let mut remote_ver_opt = None;
-        for &slug in REPO_SLUGS {
-            let cargo_url = format!(
-                "https://raw.githubusercontent.com/{}/{}/setup-tool/Cargo.toml",
-                slug, git_ref
-            );
-            if let Some(txt) = fetch_text_with_curl(&cargo_url) {
-                if let Some(v) = parse_cargo_toml_version(&txt) {
-                    remote_ver_opt = Some(v);
-                    break;
+        if target_opt.is_none() {
+            let cached_ver = cache()
+                .lock()
+                .ok()
+                .and_then(|g| g.detected_release_version.clone());
+            if let Some(ver) = cached_ver {
+                if parse_semver(&ver).is_some_and(|s| s > local_sem) {
+                    let sha_map = fetch_release_sha256sums(&ver);
+                    if sha_map.contains_key(&release_asset_name(&ver).to_ascii_lowercase()) {
+                        target_opt = Some((ver, sha_map));
+                    }
                 }
             }
         }
 
-        let release_sha256s = remote_ver_opt
-            .as_deref()
-            .map(fetch_release_sha256sums)
-            .unwrap_or_default();
-        let candidates = build_update_candidates(
-            remote_ver_opt.as_deref(),
-            &git_ref,
-            &release_sha256s,
-            &release_shas,
-        );
+        let Some((target_ver, release_sha256s)) = target_opt else {
+            let msg = crate::tr!(
+                "Bản cập nhật chưa sẵn sàng trên GitHub Releases, vui lòng thử lại sau ít phút.",
+                "The update is not ready on GitHub Releases yet. Please try again in a few minutes."
+            );
+            bus.push(WorkerEvent::Log(format!("✖ {}", msg)));
+            bus.push(WorkerEvent::SelfUpdateFailed(msg));
+            return;
+        };
+
+        let candidates = build_update_candidates(Some(&target_ver), &release_sha256s);
+        let temp_str = temp_new.to_string_lossy().to_string();
+        let mut downloaded = false;
 
         let mut last_net_err = String::new();
         for (url, expected_sha) in &candidates {
@@ -890,7 +786,15 @@ pub fn perform_self_update_async(bus: EventBus) {
                 .output();
 
             match out {
-                Ok(o) if o.status.success() && verify_update_binary(&temp_new, expected_sha.as_ref()) => {
+                Ok(o)
+                    if o.status.success()
+                        && verify_downloaded_update(
+                            &temp_new,
+                            expected_sha,
+                            APP_VERSION,
+                            &target_ver,
+                        ) =>
+                {
                     downloaded = true;
                     break;
                 }
@@ -920,7 +824,14 @@ pub fn perform_self_update_async(bus: EventBus) {
                     .creation_flags(CREATE_NO_WINDOW)
                     .output()
                 {
-                    if o.status.success() && verify_update_binary(&temp_new, expected_sha.as_ref()) {
+                    if o.status.success()
+                        && verify_downloaded_update(
+                            &temp_new,
+                            expected_sha,
+                            APP_VERSION,
+                            &target_ver,
+                        )
+                    {
                         downloaded = true;
                         break;
                     }
@@ -973,74 +884,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_git_blob_sha1_matches_git_hash_object() {
-        assert_eq!(
-            git_blob_sha1_hex(b"hello world"),
-            "95d09f2b10159347eece71399a7e2e907ea3df4f"
-        );
-        let long = vec![b'a'; 200];
-        let h = git_blob_sha1_hex(&long);
-        assert_eq!(h.len(), 40);
-    }
-
-    #[test]
-    fn test_parse_cargo_toml_version_and_semver() {
-        let sample = r#"
-[package]
-name = "laptop-setup"
-version = "0.3.4"
-edition = "2021"
-"#;
-        assert_eq!(parse_cargo_toml_version(sample), Some("0.3.4".to_string()));
+    fn test_parse_semver() {
         assert!(parse_semver("0.3.4") > parse_semver("0.3.3"));
         assert_eq!(parse_semver("v1.2.3"), Some((1, 2, 3)));
+        assert_eq!(parse_semver("V0.5.4"), Some((0, 5, 4)));
+        assert_eq!(parse_semver("not-a-ver"), None);
     }
 
     #[test]
-    fn test_extract_main_head_sha() {
-        let pkt = "001e# service=git-upload-pack\n000001598c3533cccf693f1b984f23c1cc85c36d94189c8a HEAD\n003d8c3533cccf693f1b984f23c1cc85c36d94189c8a refs/heads/main\n0000";
-        assert_eq!(
-            extract_main_head_sha(pkt),
-            Some("8c3533cccf693f1b984f23c1cc85c36d94189c8a".to_string())
-        );
+    fn test_parse_release_tag_from_headers() {
+        let http1 = "HTTP/1.1 302 Found\r\nLocation: https://github.com/tientran19a5/laptop-setup/releases/tag/v0.5.4\r\n";
+        assert_eq!(parse_release_tag_from_headers(http1), Some("0.5.4".to_string()));
+
+        let http2 = "HTTP/2 302\nlocation: https://github.com/tientran19a5/laptop-setup/releases/tag/V1.2.3/?foo=bar#baz\n";
+        assert_eq!(parse_release_tag_from_headers(http2), Some("1.2.3".to_string()));
+
+        let no_release = "HTTP/1.1 302 Found\r\nLocation: https://github.com/tientran19a5/laptop-setup/releases\r\n";
+        assert_eq!(parse_release_tag_from_headers(no_release), None);
+
+        let non_semver = "HTTP/1.1 302 Found\r\nLocation: https://github.com/tientran19a5/laptop-setup/releases/tag/nightly\r\n";
+        assert_eq!(parse_release_tag_from_headers(non_semver), None);
     }
 
     #[test]
-    fn test_verify_update_binary_bytes() {
-        let mut pe = vec![0u8; 250_000];
-        pe[0] = b'M';
-        pe[1] = b'Z';
-        let sha = git_blob_sha1_hex(&pe);
-
-        assert!(verify_update_binary_bytes(&pe, Some(&sha)));
-        assert!(!verify_update_binary_bytes(
-            &pe,
-            Some("0000000000000000000000000000000000000000")
-        ));
-        assert!(verify_update_binary_bytes(&pe, None));
-
-        let mut html = vec![b'<'; 250_000];
-        html[..15].copy_from_slice(b"<!DOCTYPE html>");
-        assert!(!verify_update_binary_bytes(&html, None));
+    fn test_should_notify_update_deduplicates_unless_forced_or_newer() {
+        assert!(should_notify_update(None, "0.5.4", false));
+        assert!(!should_notify_update(Some("0.5.4"), "0.5.4", false));
+        assert!(should_notify_update(Some("0.5.4"), "0.5.4", true));
+        assert!(should_notify_update(Some("0.5.4"), "0.5.5", false));
     }
 
     #[test]
-    fn test_parse_release_dir_shas_extracts_both_assets() {
-        let sample = r#"[
-            {"name": "laptop-setup.exe", "sha": "aac51c3000000000000000000000000000000001"},
-            {"name": "LaptopSetup-v0.4.18-win-x64.exe", "sha": "AAC51C3000000000000000000000000000000002"},
-            {"name": "README.txt", "sha": "invalid"}
-        ]"#;
-        let map = parse_release_dir_shas(sample);
-        assert_eq!(
-            map.get("laptop-setup.exe").map(String::as_str),
-            Some("aac51c3000000000000000000000000000000001")
-        );
-        assert_eq!(
-            map.get("laptopsetup-v0.4.18-win-x64.exe").map(String::as_str),
-            Some("aac51c3000000000000000000000000000000002")
-        );
-        assert!(!map.contains_key("readme.txt"));
+    fn test_is_downloaded_version_valid() {
+        assert!(!is_downloaded_version_valid(None, "0.5.3", Some("0.5.4")));
+        assert!(!is_downloaded_version_valid(Some("0.5.3"), "0.5.3", Some("0.5.4")));
+        assert!(!is_downloaded_version_valid(Some("0.5.2"), "0.5.3", Some("0.5.4")));
+        assert!(!is_downloaded_version_valid(Some("0.5.4"), "0.5.3", Some("0.5.5")));
+        assert!(is_downloaded_version_valid(Some("0.5.4"), "0.5.3", Some("0.5.4")));
+        assert!(is_downloaded_version_valid(Some("0.5.5"), "0.5.3", Some("0.5.4")));
     }
 
     #[test]
@@ -1070,12 +951,6 @@ edition = "2021"
         assert_eq!(cleanup_old_binaries_in_dir(&target_exe), 0);
 
         let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn test_should_cache_evaluated_commit_requires_remote_version() {
-        assert!(!should_cache_evaluated_commit(None));
-        assert!(should_cache_evaluated_commit(Some("0.4.19")));
     }
 
     #[test]
@@ -1115,37 +990,43 @@ deadbeef  short.exe
     }
 
     #[test]
-    fn test_verify_update_binary_checksum_sha256_and_sha1() {
+    fn test_verify_update_binary_checksum_sha256() {
         let mut pe = vec![0u8; 250_000];
         pe[0] = b'M';
         pe[1] = b'Z';
         let sha256 = UpdateChecksum::Sha256(sha256_hex(&pe));
         let bad256 = UpdateChecksum::Sha256("0".repeat(64));
-        let sha1 = UpdateChecksum::GitBlobSha1(git_blob_sha1_hex(&pe));
 
         assert!(verify_update_binary_checksum(&pe, Some(&sha256)));
         assert!(!verify_update_binary_checksum(&pe, Some(&bad256)));
-        assert!(verify_update_binary_checksum(&pe, Some(&sha1)));
         assert!(verify_update_binary_checksum(&pe, None));
+
+        let mut html = vec![b'<'; 250_000];
+        html[..15].copy_from_slice(b"<!DOCTYPE html>");
+        assert!(!verify_update_binary_checksum(&html, None));
+
+        let tiny = b"MZ".to_vec();
+        assert!(!verify_update_binary_checksum(&tiny, None));
     }
 
     #[test]
-    fn test_build_update_candidates_prefers_github_releases_with_sha256() {
+    fn test_build_update_candidates_requires_release_sha256_and_no_legacy_fallback() {
         let mut sha256s = HashMap::new();
         sha256s.insert("laptopsetup-v0.5.0-win-x64.exe".to_string(), "a".repeat(64));
-        let mut sha1s = HashMap::new();
-        sha1s.insert("laptop-setup.exe".to_string(), "b".repeat(40));
 
-        let cands = build_update_candidates(Some("0.5.0"), "abc123", &sha256s, &sha1s);
+        let cands = build_update_candidates(Some("0.5.0"), &sha256s);
+        assert_eq!(cands.len(), REPO_SLUGS.len());
         assert_eq!(
             cands[0].0,
             "https://github.com/tientran19a5/laptop-setup/releases/download/v0.5.0/LaptopSetup-v0.5.0-win-x64.exe"
         );
-        assert_eq!(cands[0].1, Some(UpdateChecksum::Sha256("a".repeat(64))));
-        assert!(cands.iter().any(|(u, c)| {
-            u.ends_with("/abc123/release/laptop-setup.exe")
-                && *c == Some(UpdateChecksum::GitBlobSha1("b".repeat(40)))
-        }));
+        assert_eq!(cands[0].1, UpdateChecksum::Sha256("a".repeat(64)));
+        assert!(cands
+            .iter()
+            .all(|(u, _)| !u.contains("release/laptop-setup.exe")));
+
+        assert!(build_update_candidates(Some("0.5.0"), &HashMap::new()).is_empty());
+        assert!(build_update_candidates(None, &sha256s).is_empty());
     }
 
     #[test]
