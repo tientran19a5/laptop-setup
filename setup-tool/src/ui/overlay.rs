@@ -39,6 +39,7 @@ const MAX_LOGICAL_W: f64 = 440.0;
 const MIN_LOGICAL_H: f64 = 48.0;
 const MAX_LOGICAL_H: f64 = 460.0;
 
+#[allow(clippy::upper_case_acronyms)]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct RECT {
@@ -48,6 +49,7 @@ struct RECT {
     bottom: i32,
 }
 
+#[allow(clippy::upper_case_acronyms)]
 #[repr(C)]
 struct MONITORINFO {
     cbSize: DWORD,
@@ -67,7 +69,9 @@ impl Default for MONITORINFO {
     }
 }
 
+#[allow(clippy::upper_case_acronyms)]
 type HMONITOR = *mut std::ffi::c_void;
+#[allow(clippy::upper_case_acronyms)]
 type HDC = *mut std::ffi::c_void;
 
 #[link(name = "user32")]
