@@ -1,10 +1,11 @@
 mod controller;
 mod ipc;
+mod overlay;
 mod protocol;
 
 use controller::{build_tray_state, launch_app_by_id, AppController};
 use ipc::{handle_ipc_command, IpcContext};
-use protocol::{IpcCommand, UserEvent};
+use protocol::{IpcCommand, OverlayIpcCommand, UserEvent};
 
 use crate::catalog::APPS;
 use crate::installer::{
@@ -37,7 +38,7 @@ const APP_JS: &str = concat!(
 );
 
 /// Builds an SVG `<symbol>` from the logo file so the page can reuse it via `<use>` without duplicating paths.
-fn logo_symbol() -> String {
+pub(super) fn logo_symbol() -> String {
     let start = LOGO_SVG.find("<g").unwrap_or(0);
     let end = LOGO_SVG
         .rfind("</g>")
@@ -186,6 +187,12 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
     controller.set_initial_pinned(&prefs.pinned_apps);
     controller.minimize_to_tray = crate::i18n::resolve_minimize_to_tray(&prefs);
     controller.auto_start = crate::tray::is_auto_start_enabled();
+    controller.overlay_enabled = if setup_mode {
+        false
+    } else {
+        crate::i18n::resolve_overlay_enabled(&prefs)
+    };
+    controller.overlay_collapsed = crate::i18n::resolve_overlay_collapsed(&prefs);
 
     let tray_handle = if setup_mode {
         None
@@ -227,11 +234,63 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
         }
     };
 
-    event_loop.run(move |event, _, control_flow| {
-        *control_flow = if shown {
-            ControlFlow::Wait
-        } else {
-            ControlFlow::WaitUntil(show_deadline)
+    let mut desktop_overlay: Option<overlay::DesktopOverlay> = if !setup_mode && controller.overlay_enabled {
+        let saved_pos = prefs.overlay_x.zip(prefs.overlay_y);
+        overlay::DesktopOverlay::create(
+            &event_loop,
+            &mut web_context,
+            &proxy,
+            &controller.lang,
+            &controller.theme,
+            saved_pos,
+            controller.overlay_collapsed,
+        )
+    } else {
+        None
+    };
+    let mut pending_pos_save: Option<(i32, i32, Instant)> = None;
+
+    let flush_overlay_pos = |pending: &mut Option<(i32, i32, Instant)>,
+                             ov: &Option<overlay::DesktopOverlay>,
+                             prefs: &mut crate::i18n::Prefs| {
+        if let Some((x, y, _)) = pending.take() {
+            if prefs.overlay_x != Some(x) || prefs.overlay_y != Some(y) {
+                prefs.overlay_x = Some(x);
+                prefs.overlay_y = Some(y);
+                crate::i18n::save_prefs(prefs);
+            }
+        } else if let Some(ref o) = ov {
+            if let Some((x, y)) = o.current_position() {
+                if prefs.overlay_x != Some(x) || prefs.overlay_y != Some(y) {
+                    prefs.overlay_x = Some(x);
+                    prefs.overlay_y = Some(y);
+                    crate::i18n::save_prefs(prefs);
+                }
+            }
+        }
+    };
+
+    event_loop.run(move |event, target, control_flow| {
+        if let Some((x, y, deadline)) = pending_pos_save {
+            if Instant::now() >= deadline {
+                pending_pos_save = None;
+                if prefs.overlay_x != Some(x) || prefs.overlay_y != Some(y) {
+                    prefs.overlay_x = Some(x);
+                    prefs.overlay_y = Some(y);
+                    crate::i18n::save_prefs(&prefs);
+                }
+            }
+        }
+
+        let next_deadline = match (shown, pending_pos_save) {
+            (false, Some((_, _, pd))) => Some(show_deadline.min(pd)),
+            (false, None) => Some(show_deadline),
+            (true, Some((_, _, pd))) => Some(pd),
+            (true, None) => None,
+        };
+        *control_flow = match next_deadline {
+            Some(d) => ControlFlow::WaitUntil(d),
+            None => ControlFlow::Wait,
         };
 
         // Safety net: reveal the window even if the page never reports ready.
@@ -241,7 +300,10 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
             window.set_visible(true);
             window.set_focus();
             crate::tray::bring_window_to_front(window.hwnd() as crate::win32::HWND);
-            *control_flow = ControlFlow::Wait;
+            *control_flow = match pending_pos_save {
+                Some((_, _, pd)) => ControlFlow::WaitUntil(pd),
+                None => ControlFlow::Wait,
+            };
         }
 
         match event {
@@ -256,35 +318,77 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                 }
             }
             Event::WindowEvent {
-                event: WindowEvent::Focused(true),
+                window_id,
+                event: win_event,
                 ..
             } => {
-                if !setup_mode {
-                    if !controller.self_update.updating && !controller.self_update.available {
-                        check_self_update_async(controller.bus.clone(), false);
+                if window_id == window.id() {
+                    match win_event {
+                        WindowEvent::Focused(true) => {
+                            if !setup_mode {
+                                if !controller.self_update.updating
+                                    && !controller.self_update.available
+                                {
+                                    check_self_update_async(controller.bus.clone(), false);
+                                }
+                                trigger_silent_scan_async(
+                                    Arc::clone(&controller.hints),
+                                    controller.bus.clone(),
+                                );
+                            }
+                        }
+                        WindowEvent::CloseRequested => {
+                            if !setup_mode && controller.minimize_to_tray && tray_handle.is_some() {
+                                crate::installer::set_window_visible(false);
+                                window.set_visible(false);
+                            } else {
+                                flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                                if let Some(ref mut ov) = desktop_overlay {
+                                    ov.set_visible(false);
+                                }
+                                if let Some(ref th) = tray_handle {
+                                    th.destroy();
+                                }
+                                crate::tray::release_single_instance_mutex();
+                                if let Some(ref dir) = temp_cleanup_dir {
+                                    let _ = std::fs::remove_dir_all(dir);
+                                }
+                                *control_flow = ControlFlow::Exit;
+                            }
+                        }
+                        _ => {}
                     }
-                    trigger_silent_scan_async(
-                        Arc::clone(&controller.hints),
-                        controller.bus.clone(),
-                    );
-                }
-            }
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => {
-                if !setup_mode && controller.minimize_to_tray && tray_handle.is_some() {
-                    crate::installer::set_window_visible(false);
-                    window.set_visible(false);
-                } else {
-                    if let Some(ref th) = tray_handle {
-                        th.destroy();
+                } else if desktop_overlay
+                    .as_ref()
+                    .is_some_and(|ov| ov.window.id() == window_id)
+                {
+                    match win_event {
+                        WindowEvent::Moved(pos) => {
+                            if desktop_overlay.as_ref().is_some_and(|ov| ov.visible) {
+                                pending_pos_save = Some((
+                                    pos.x,
+                                    pos.y,
+                                    Instant::now() + Duration::from_millis(350),
+                                ));
+                            }
+                        }
+                        WindowEvent::CloseRequested => {
+                            controller.overlay_enabled = false;
+                            prefs.overlay_enabled = Some(false);
+                            flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                            crate::i18n::save_prefs(&prefs);
+                            if let Some(ref mut ov) = desktop_overlay {
+                                ov.set_visible(false);
+                            }
+                            if let Some(ref th) = tray_handle {
+                                th.update_state(build_tray_state(&controller));
+                            }
+                            let json = controller.to_json();
+                            let _ = webview
+                                .evaluate_script(&format!("window.__applyState({});", json));
+                        }
+                        _ => {}
                     }
-                    crate::tray::release_single_instance_mutex();
-                    if let Some(ref dir) = temp_cleanup_dir {
-                        let _ = std::fs::remove_dir_all(dir);
-                    }
-                    *control_flow = ControlFlow::Exit;
                 }
             }
             Event::UserEvent(UserEvent::Tray(action)) => match action {
@@ -303,12 +407,70 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                         controller.bus.clone(),
                     );
                 }
+                crate::tray::TrayAction::ToggleOverlay => {
+                    if !setup_mode {
+                        let next_enabled = !controller.overlay_enabled;
+                        controller.overlay_enabled = next_enabled;
+                        prefs.overlay_enabled = Some(next_enabled);
+                        if !next_enabled {
+                            flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                        }
+                        crate::i18n::save_prefs(&prefs);
+
+                        if next_enabled {
+                            if desktop_overlay.is_none() {
+                                let saved_pos = prefs.overlay_x.zip(prefs.overlay_y);
+                                desktop_overlay = overlay::DesktopOverlay::create(
+                                    target,
+                                    &mut web_context,
+                                    &proxy,
+                                    &controller.lang,
+                                    &controller.theme,
+                                    saved_pos,
+                                    controller.overlay_collapsed,
+                                );
+                            }
+                            if let Some(ref mut ov) = desktop_overlay {
+                                if ov.ready {
+                                    ov.apply_state(&controller.build_overlay_json());
+                                    ov.set_visible(true);
+                                }
+                            }
+                        } else if let Some(ref mut ov) = desktop_overlay {
+                            ov.set_visible(false);
+                        }
+
+                        if let Some(ref th) = tray_handle {
+                            th.update_state(build_tray_state(&controller));
+                        }
+                        let json = controller.to_json();
+                        let _ =
+                            webview.evaluate_script(&format!("window.__applyState({});", json));
+                    }
+                }
+                crate::tray::TrayAction::TaskbarRecreated => {
+                    if let Some(ref mut ov) = desktop_overlay {
+                        ov.reattach_desktop_owner();
+                        if controller.overlay_enabled && ov.ready {
+                            ov.set_visible(true);
+                        }
+                    }
+                }
                 crate::tray::TrayAction::LaunchApp(app_id) => {
                     launch_app_by_id(&mut controller, &app_id);
                     let json = controller.to_json();
                     let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
+                    if let Some(ref ov) = desktop_overlay {
+                        if ov.ready {
+                            ov.apply_state(&controller.build_overlay_json());
+                        }
+                    }
                 }
                 crate::tray::TrayAction::Exit => {
+                    flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                    if let Some(ref mut ov) = desktop_overlay {
+                        ov.set_visible(false);
+                    }
                     if let Some(ref th) = tray_handle {
                         th.destroy();
                     }
@@ -319,9 +481,107 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     *control_flow = ControlFlow::Exit;
                 }
             },
+            Event::UserEvent(UserEvent::OverlayIpcMessage(raw)) => {
+                if let Ok(cmd) = serde_json::from_str::<OverlayIpcCommand>(&raw) {
+                    match cmd {
+                        OverlayIpcCommand::Ready => {
+                            if let Some(ref mut ov) = desktop_overlay {
+                                ov.ready = true;
+                                ov.apply_state(&controller.build_overlay_json());
+                                if controller.overlay_enabled {
+                                    ov.set_visible(true);
+                                }
+                            }
+                        }
+                        OverlayIpcCommand::LaunchApp { app_id } => {
+                            launch_app_by_id(&mut controller, &app_id);
+                            let json = controller.to_json();
+                            let _ = webview
+                                .evaluate_script(&format!("window.__applyState({});", json));
+                            if let Some(ref ov) = desktop_overlay {
+                                if ov.ready {
+                                    ov.apply_state(&controller.build_overlay_json());
+                                }
+                            }
+                        }
+                        OverlayIpcCommand::StartDrag => {
+                            if let Some(ref ov) = desktop_overlay {
+                                let _ = ov.window.drag_window();
+                            }
+                        }
+                        OverlayIpcCommand::SetCollapsed { collapsed } => {
+                            controller.overlay_collapsed = collapsed;
+                            prefs.overlay_collapsed = Some(collapsed);
+                            crate::i18n::save_prefs(&prefs);
+                            if let Some(ref ov) = desktop_overlay {
+                                if ov.ready {
+                                    ov.apply_state(&controller.build_overlay_json());
+                                }
+                            }
+                        }
+                        OverlayIpcCommand::Resize { width, height } => {
+                            if let Some(ref mut ov) = desktop_overlay {
+                                if let Some((nx, ny)) = ov.resize_anchored(width, height) {
+                                    pending_pos_save = Some((
+                                        nx,
+                                        ny,
+                                        Instant::now() + Duration::from_millis(350),
+                                    ));
+                                }
+                            }
+                        }
+                        OverlayIpcCommand::OpenMainApp { focus_app_id } => {
+                            shown = true;
+                            crate::installer::set_window_visible(true);
+                            window.set_minimized(false);
+                            window.set_visible(true);
+                            window.set_focus();
+                            crate::tray::bring_window_to_front(
+                                window.hwnd() as crate::win32::HWND,
+                            );
+                            if let Some(id) = focus_app_id {
+                                if let Ok(id_j) = serde_json::to_string(&id) {
+                                    let _ = webview.evaluate_script(&format!(
+                                        "window.__focusApp && window.__focusApp({});",
+                                        id_j
+                                    ));
+                                }
+                            }
+                            if !controller.self_update.updating
+                                && !controller.self_update.available
+                            {
+                                check_self_update_async(controller.bus.clone(), false);
+                            }
+                            trigger_silent_scan_async(
+                                Arc::clone(&controller.hints),
+                                controller.bus.clone(),
+                            );
+                        }
+                        OverlayIpcCommand::HideOverlay => {
+                            controller.overlay_enabled = false;
+                            prefs.overlay_enabled = Some(false);
+                            flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                            crate::i18n::save_prefs(&prefs);
+                            if let Some(ref mut ov) = desktop_overlay {
+                                ov.set_visible(false);
+                            }
+                            if let Some(ref th) = tray_handle {
+                                th.update_state(build_tray_state(&controller));
+                            }
+                            let json = controller.to_json();
+                            let _ = webview
+                                .evaluate_script(&format!("window.__applyState({});", json));
+                        }
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::WorkerWake) => {
                 if controller.drain_worker_events() {
                     if controller.should_exit {
+                        flush_overlay_pos(&mut pending_pos_save, &desktop_overlay, &mut prefs);
+                        if let Some(ref mut ov) = desktop_overlay {
+                            ov.set_visible(false);
+                        }
                         if let Some(ref th) = tray_handle {
                             th.destroy();
                         }
@@ -353,10 +613,21 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     }
                     let json = controller.to_json();
                     let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
+                    if let Some(ref ov) = desktop_overlay {
+                        if ov.ready {
+                            ov.apply_state(&controller.build_overlay_json());
+                        }
+                    }
                 }
             }
             Event::UserEvent(UserEvent::IpcMessage(raw)) => {
                 if let Ok(cmd) = serde_json::from_str::<IpcCommand>(&raw) {
+                    let sync_overlay = matches!(
+                        &cmd,
+                        IpcCommand::TogglePin { .. }
+                            | IpcCommand::SetPrefs { .. }
+                            | IpcCommand::LaunchApp { .. }
+                    );
                     handle_ipc_command(
                         cmd,
                         &mut IpcContext {
@@ -370,6 +641,39 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                             control_flow,
                         },
                     );
+                    if sync_overlay && !setup_mode {
+                        if controller.overlay_enabled {
+                            if desktop_overlay.is_none() {
+                                let saved_pos = prefs.overlay_x.zip(prefs.overlay_y);
+                                desktop_overlay = overlay::DesktopOverlay::create(
+                                    target,
+                                    &mut web_context,
+                                    &proxy,
+                                    &controller.lang,
+                                    &controller.theme,
+                                    saved_pos,
+                                    controller.overlay_collapsed,
+                                );
+                            }
+                            if let Some(ref mut ov) = desktop_overlay {
+                                if ov.ready {
+                                    ov.apply_state(&controller.build_overlay_json());
+                                    if !ov.visible {
+                                        ov.set_visible(true);
+                                    }
+                                }
+                            }
+                        } else if desktop_overlay.as_ref().is_some_and(|ov| ov.visible) {
+                            flush_overlay_pos(
+                                &mut pending_pos_save,
+                                &desktop_overlay,
+                                &mut prefs,
+                            );
+                            if let Some(ref mut ov) = desktop_overlay {
+                                ov.set_visible(false);
+                            }
+                        }
+                    }
                 }
             }
             _ => {}

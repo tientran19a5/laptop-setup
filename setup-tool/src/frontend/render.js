@@ -514,6 +514,8 @@
     if (minTrayEl) minTrayEl.checked = s.minimize_to_tray !== false;
     const autoStartEl = document.getElementById('chk-auto-start');
     if (autoStartEl) autoStartEl.checked = !!s.auto_start;
+    const overlayChkEl = document.getElementById('chk-desktop-overlay');
+    if (overlayChkEl) overlayChkEl.checked = s.overlay_enabled !== false;
 
     const upBtn = document.getElementById('btn-self-update');
     if (s.update_available) {
@@ -621,6 +623,14 @@
     document.getElementById('setup-panel').style.display = isPinnedView ? 'none' : '';
     document.getElementById('pinned-panel').style.display = isPinnedView ? 'flex' : 'none';
 
+    const overlayBtn = document.getElementById('btn-toggle-overlay');
+    if (overlayBtn) {
+      const ovOn = s.overlay_enabled !== false;
+      overlayBtn.style.display = isPinnedView ? 'inline-flex' : 'none';
+      overlayBtn.className = 'btn ' + (ovOn ? 'btn-cobalt' : 'btn-outline');
+      const ovLbl = document.getElementById('lbl-toggle-overlay');
+      if (ovLbl) ovLbl.textContent = ovOn ? T('overlayBtnOn') : T('overlayBtnOff');
+    }
     const managePinsBtn = document.getElementById('btn-manage-pins');
     managePinsBtn.style.display = (isPinnedView && validPinned.length > 0) ? 'inline-flex' : 'none';
     document.getElementById('lbl-manage-pins').textContent = pinPickerOpen ? T('doneManagePins') : T('managePins');

@@ -5,7 +5,48 @@ use std::collections::HashMap;
 pub(super) enum UserEvent {
     WorkerWake,
     IpcMessage(String),
+    OverlayIpcMessage(String),
     Tray(crate::tray::TrayAction),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub(super) enum OverlayIpcCommand {
+    Ready,
+    LaunchApp {
+        app_id: String,
+    },
+    StartDrag,
+    SetCollapsed {
+        collapsed: bool,
+    },
+    Resize {
+        width: f64,
+        height: f64,
+    },
+    OpenMainApp {
+        #[serde(default)]
+        focus_app_id: Option<String>,
+    },
+    HideOverlay,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct OverlayAppItem<'a> {
+    pub(super) app_id: &'a str,
+    pub(super) name: &'a str,
+    pub(super) icon_svg: &'a str,
+    pub(super) installed: bool,
+    pub(super) pinned: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct OverlayPayload<'a> {
+    pub(super) lang: &'a str,
+    pub(super) theme: &'a str,
+    pub(super) collapsed: bool,
+    pub(super) using_fallback: bool,
+    pub(super) apps: Vec<OverlayAppItem<'a>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,6 +167,8 @@ pub(super) enum IpcCommand {
         minimize_to_tray: Option<bool>,
         #[serde(default)]
         auto_start: Option<bool>,
+        #[serde(default)]
+        overlay_enabled: Option<bool>,
     },
     CopyLogs,
 }
@@ -191,6 +234,7 @@ pub(super) struct DashboardPayload<'a> {
     pub(super) pinned_apps: Vec<&'a str>,
     pub(super) minimize_to_tray: bool,
     pub(super) auto_start: bool,
+    pub(super) overlay_enabled: bool,
     pub(super) setup_mode: bool,
     pub(super) wizard_dir: &'a str,
     pub(super) wizard_installing: bool,

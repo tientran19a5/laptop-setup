@@ -100,6 +100,12 @@
   document.getElementById('chk-auto-start').addEventListener('change', (e) => {
     send({ cmd: 'set_prefs', auto_start: e.currentTarget.checked });
   });
+  document.getElementById('chk-desktop-overlay').addEventListener('change', (e) => {
+    send({ cmd: 'set_prefs', overlay_enabled: e.currentTarget.checked });
+  });
+  document.getElementById('btn-toggle-overlay').addEventListener('click', () => {
+    send({ cmd: 'set_prefs', overlay_enabled: !(latestState.overlay_enabled !== false) });
+  });
 
   document.getElementById('btn-cancel-queue').addEventListener('click', () => {
     send({ cmd: 'cancel_all_queued' });
@@ -244,6 +250,14 @@
   window.__applyState = (state) => {
     latestState = state;
     renderAll();
+  };
+
+  window.__focusApp = (appId) => {
+    activeView = 'setup';
+    expandedIds.add(appId);
+    renderAll();
+    const row = document.getElementById('row-' + appId);
+    if (row) row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
   applyStaticI18n();

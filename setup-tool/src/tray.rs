@@ -31,6 +31,7 @@ const WM_LBUTTONUP: UINT = 0x0202;
 const WM_LBUTTONDBLCLK: UINT = 0x0203;
 const WM_RBUTTONUP: UINT = 0x0205;
 const WM_APP: UINT = 0x8000;
+const WM_HOTKEY: UINT = 0x0312;
 const WM_TRAYICON: UINT = WM_APP + 1;
 const WM_SHOW_EXISTING: UINT = WM_APP + 2;
 const WM_EXIT_APP: UINT = WM_APP + 3;
@@ -51,7 +52,14 @@ const NIF_TIP: UINT = 0x0000_0004;
 
 const MF_STRING: UINT = 0x0000_0000;
 const MF_GRAYED: UINT = 0x0000_0001;
+const MF_CHECKED: UINT = 0x0000_0008;
 const MF_SEPARATOR: UINT = 0x0000_0800;
+
+const MOD_ALT: UINT = 0x0001;
+const MOD_CONTROL: UINT = 0x0002;
+const MOD_NOREPEAT: UINT = 0x4000;
+const VK_SPACE: UINT = 0x20;
+const HOTKEY_TOGGLE_OVERLAY: i32 = 1;
 
 const TPM_RIGHTBUTTON: UINT = 0x0002;
 const TPM_RETURNCMD: UINT = 0x0100;
@@ -69,6 +77,7 @@ const SINGLE_INSTANCE_MUTEX: &str = r"Local\LaptopSetupSingleInstanceMutex";
 
 const ID_SHOW: usize = 1001;
 const ID_EXIT: usize = 1002;
+const ID_TOGGLE_OVERLAY: usize = 1003;
 const ID_PIN_BASE: usize = 2000;
 
 #[repr(C)]
@@ -233,6 +242,8 @@ extern "system" {
         action: DWORD,
         pChangeFilterStruct: *mut c_void,
     ) -> BOOL;
+    fn RegisterHotKey(hWnd: HWND, id: i32, fsModifiers: UINT, vk: UINT) -> BOOL;
+    fn UnregisterHotKey(hWnd: HWND, id: i32) -> BOOL;
 }
 
 #[link(name = "shell32")]
@@ -264,6 +275,8 @@ extern "system" {
 #[derive(Debug, Clone)]
 pub enum TrayAction {
     ShowWindow,
+    ToggleOverlay,
+    TaskbarRecreated,
     LaunchApp(String),
     Exit,
 }
@@ -271,6 +284,7 @@ pub enum TrayAction {
 #[derive(Debug, Clone, Default)]
 pub struct TrayMenuState {
     pub english: bool,
+    pub overlay_enabled: bool,
     pub pinned: Vec<(String, String, bool)>,
 }
 
@@ -358,6 +372,12 @@ impl TrayHandle {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(ctx) as isize);
 
             add_tray_icon(hwnd, hicon);
+            let _ = RegisterHotKey(
+                hwnd,
+                HOTKEY_TOGGLE_OVERLAY,
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                VK_SPACE,
+            );
             let _ = tx.send(hwnd as isize);
 
             let mut msg: MSG = std::mem::zeroed();
@@ -443,6 +463,14 @@ unsafe fn show_context_menu(hwnd: HWND, ctx: &TrayContext) {
     AppendMenuW(hmenu, MF_STRING, ID_SHOW, open_lbl.as_ptr());
     SetMenuDefaultItem(hmenu, ID_SHOW as UINT, 0);
 
+    let overlay_lbl = to_wide(if snapshot.english {
+        "Desktop Overlay\tCtrl+Alt+Space"
+    } else {
+        "Overlay ngoài Desktop\tCtrl+Alt+Space"
+    });
+    let overlay_flags = MF_STRING | if snapshot.overlay_enabled { MF_CHECKED } else { 0 };
+    AppendMenuW(hmenu, overlay_flags, ID_TOGGLE_OVERLAY, overlay_lbl.as_ptr());
+
     if !snapshot.pinned.is_empty() {
         AppendMenuW(hmenu, MF_SEPARATOR, 0, null());
         for (i, (_app_id, name, installed)) in snapshot.pinned.iter().enumerate() {
@@ -472,6 +500,8 @@ unsafe fn show_context_menu(hwnd: HWND, ctx: &TrayContext) {
 
     if cmd == ID_SHOW {
         (ctx.on_action)(TrayAction::ShowWindow);
+    } else if cmd == ID_TOGGLE_OVERLAY {
+        (ctx.on_action)(TrayAction::ToggleOverlay);
     } else if cmd == ID_EXIT {
         (ctx.on_action)(TrayAction::Exit);
     } else if cmd >= ID_PIN_BASE {
@@ -493,9 +523,16 @@ unsafe extern "system" fn tray_wnd_proc(
         let ctx = &*ctx_ptr;
         if ctx.taskbar_created_msg != 0 && msg == ctx.taskbar_created_msg {
             add_tray_icon(hwnd, ctx.hicon);
+            (ctx.on_action)(TrayAction::TaskbarRecreated);
             return 0;
         }
         match msg {
+            WM_HOTKEY => {
+                if wparam == HOTKEY_TOGGLE_OVERLAY as usize {
+                    (ctx.on_action)(TrayAction::ToggleOverlay);
+                }
+                return 0;
+            }
             WM_TRAYICON => {
                 let mouse_msg = (lparam as u32) & 0xFFFF;
                 if mouse_msg == WM_LBUTTONUP || mouse_msg == WM_LBUTTONDBLCLK {
@@ -514,6 +551,7 @@ unsafe extern "system" fn tray_wnd_proc(
                 return 0;
             }
             WM_CLOSE => {
+                let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE_OVERLAY);
                 remove_tray_icon(hwnd);
                 if !ctx.hicon.is_null() {
                     DestroyIcon(ctx.hicon);

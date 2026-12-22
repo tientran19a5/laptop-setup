@@ -1055,9 +1055,11 @@ mod tests {
         fs::write(tmp.join("SquirrelSetup.log"), b"log").unwrap();
         fs::write(tmp.join("Update.exe"), b"MZ").unwrap();
 
+        let mut isolated_spec = *spec;
+        isolated_spec.standard_dirs = &[];
         let hint = tmp.to_string_lossy().to_string();
-        assert!(verify_install_dir(&tmp, spec).is_none());
-        assert!(detect_layer2_dirs(spec, Some(&hint)).is_none());
+        assert!(verify_install_dir(&tmp, &isolated_spec).is_none());
+        assert!(detect_layer2_dirs(&isolated_spec, Some(&hint)).is_none());
         let _ = fs::remove_dir_all(&tmp);
     }
 

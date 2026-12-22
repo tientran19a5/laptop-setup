@@ -46,6 +46,14 @@ pub struct Prefs {
     pub minimize_to_tray: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_collapsed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_y: Option<i32>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -102,6 +110,14 @@ pub fn resolve_lang(prefs: &Prefs) -> &'static str {
 
 pub fn resolve_minimize_to_tray(prefs: &Prefs) -> bool {
     prefs.minimize_to_tray.unwrap_or(true)
+}
+
+pub fn resolve_overlay_enabled(prefs: &Prefs) -> bool {
+    prefs.overlay_enabled.unwrap_or(true)
+}
+
+pub fn resolve_overlay_collapsed(prefs: &Prefs) -> bool {
+    prefs.overlay_collapsed.unwrap_or(false)
 }
 
 /// Resolves the effective base install folder:
@@ -183,6 +199,10 @@ mod tests {
             pinned_apps: vec!["vscode".into(), "terminal".into()],
             minimize_to_tray: Some(false),
             launch_dir: Some(r"D:\Downloads".into()),
+            overlay_enabled: Some(true),
+            overlay_collapsed: Some(true),
+            overlay_x: Some(120),
+            overlay_y: Some(40),
         };
         let json = serde_json::to_string(&populated).unwrap();
         let back: Prefs = serde_json::from_str(&json).unwrap();
@@ -212,5 +232,32 @@ mod tests {
             resolve_base_dir(&p, Some(r"D:\Apps")),
             Some(r"C:\Custom".to_string())
         );
+    }
+
+    #[test]
+    fn test_prefs_overlay_defaults_and_roundtrip() {
+        let legacy: Prefs = serde_json::from_str(r#"{"lang":"vi"}"#).unwrap();
+        assert_eq!(legacy.overlay_enabled, None);
+        assert_eq!(legacy.overlay_collapsed, None);
+        assert_eq!(legacy.overlay_x, None);
+        assert_eq!(legacy.overlay_y, None);
+        assert!(resolve_overlay_enabled(&legacy));
+        assert!(!resolve_overlay_collapsed(&legacy));
+
+        let p = Prefs {
+            overlay_enabled: Some(false),
+            overlay_collapsed: Some(true),
+            overlay_x: Some(1440),
+            overlay_y: Some(24),
+            ..Default::default()
+        };
+        assert!(!resolve_overlay_enabled(&p));
+        assert!(resolve_overlay_collapsed(&p));
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Prefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.overlay_enabled, Some(false));
+        assert_eq!(back.overlay_collapsed, Some(true));
+        assert_eq!(back.overlay_x, Some(1440));
+        assert_eq!(back.overlay_y, Some(24));
     }
 }

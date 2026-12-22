@@ -1,4 +1,4 @@
-use super::protocol::{AppCardPayload, DashboardPayload};
+use super::protocol::{AppCardPayload, DashboardPayload, OverlayAppItem, OverlayPayload};
 use crate::catalog::{AppSpec, InstallerKind, DEFAULT_BASE_DIR};
 use crate::detector::DetectionStatus;
 use crate::installer::{
@@ -69,6 +69,8 @@ pub(super) struct AppController {
     pub(super) pinned_apps: Vec<String>,
     pub(super) minimize_to_tray: bool,
     pub(super) auto_start: bool,
+    pub(super) overlay_enabled: bool,
+    pub(super) overlay_collapsed: bool,
     pub(super) setup_mode: bool,
     pub(super) wizard_dir: String,
     pub(super) wizard_installing: bool,
@@ -151,6 +153,8 @@ impl AppController {
             pinned_apps: Vec::new(),
             minimize_to_tray: true,
             auto_start: false,
+            overlay_enabled: true,
+            overlay_collapsed: false,
             setup_mode: false,
             wizard_dir: crate::self_install::default_wizard_install_dir(),
             wizard_installing: false,
@@ -981,6 +985,7 @@ impl AppController {
             pinned_apps: self.pinned_apps.iter().map(|s| s.as_str()).collect(),
             minimize_to_tray: self.minimize_to_tray,
             auto_start: self.auto_start,
+            overlay_enabled: self.overlay_enabled,
             setup_mode: self.setup_mode,
             wizard_dir: &self.wizard_dir,
             wizard_installing: self.wizard_installing,
@@ -996,6 +1001,52 @@ impl AppController {
             log_seq: self.log_seq,
         };
 
+        serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    pub(super) fn build_overlay_json(&self) -> String {
+        let pinned_items: Vec<OverlayAppItem<'_>> = self
+            .pinned_apps
+            .iter()
+            .filter_map(|pid| {
+                self.items
+                    .iter()
+                    .find(|i| i.spec.id == pid.as_str())
+                    .map(|i| OverlayAppItem {
+                        app_id: i.spec.id,
+                        name: i.spec.name,
+                        icon_svg: i.spec.icon_svg,
+                        installed: i.status.is_installed(),
+                        pinned: true,
+                    })
+            })
+            .collect();
+
+        let (using_fallback, apps) = if pinned_items.is_empty() {
+            let installed_items = self
+                .items
+                .iter()
+                .filter(|i| i.status.is_installed())
+                .map(|i| OverlayAppItem {
+                    app_id: i.spec.id,
+                    name: i.spec.name,
+                    icon_svg: i.spec.icon_svg,
+                    installed: true,
+                    pinned: false,
+                })
+                .collect();
+            (true, installed_items)
+        } else {
+            (false, pinned_items)
+        };
+
+        let payload = OverlayPayload {
+            lang: &self.lang,
+            theme: &self.theme,
+            collapsed: self.overlay_collapsed,
+            using_fallback,
+            apps,
+        };
         serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
     }
 }
@@ -1215,6 +1266,7 @@ pub(super) fn build_tray_state(controller: &AppController) -> crate::tray::TrayM
         .collect();
     crate::tray::TrayMenuState {
         english: controller.lang == "en",
+        overlay_enabled: controller.overlay_enabled,
         pinned,
     }
 }
@@ -1520,6 +1572,55 @@ mod tests {
 
         assert!(!ctrl.toggle_pin("vscode"));
         assert_eq!(ctrl.pinned_apps, vec!["terminal".to_string()]);
+    }
+
+    #[test]
+    fn test_build_overlay_json_uses_pinned_or_falls_back_to_installed() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus, "vi", "dark", None);
+
+        let vscode_idx = ctrl.items.iter().position(|i| i.spec.id == "vscode").unwrap();
+        let git_idx = ctrl.items.iter().position(|i| i.spec.id == "git").unwrap();
+        let steam_idx = ctrl.items.iter().position(|i| i.spec.id == "steam").unwrap();
+
+        ctrl.items[vscode_idx].status = DetectionStatus::Installed {
+            version: "1.96.0".into(),
+            install_dir: r"C:\Installers\Microsoft VS Code".into(),
+            exe_path: r"C:\Installers\Microsoft VS Code\Code.exe".into(),
+            method: "registry".into(),
+        };
+        ctrl.items[git_idx].status = DetectionStatus::Installed {
+            version: "2.48.0".into(),
+            install_dir: r"C:\Installers\Git".into(),
+            exe_path: r"C:\Installers\Git\cmd\git.exe".into(),
+            method: "registry".into(),
+        };
+        ctrl.items[steam_idx].status = DetectionStatus::NotInstalled;
+
+        // When no apps are pinned, fallback shows all installed apps.
+        let fallback_val: serde_json::Value =
+            serde_json::from_str(&ctrl.build_overlay_json()).expect("valid overlay json");
+        assert_eq!(fallback_val["using_fallback"], true);
+        assert_eq!(fallback_val["lang"], "vi");
+        assert_eq!(fallback_val["theme"], "dark");
+        let fb_apps = fallback_val["apps"].as_array().unwrap();
+        assert_eq!(fb_apps.len(), 2);
+        assert!(fb_apps.iter().all(|a| a["installed"] == true && a["pinned"] == false));
+
+        // When pinned apps exist, preserve pin order and include installed state.
+        ctrl.toggle_pin("steam");
+        ctrl.toggle_pin("vscode");
+        let pinned_val: serde_json::Value =
+            serde_json::from_str(&ctrl.build_overlay_json()).expect("valid overlay json");
+        assert_eq!(pinned_val["using_fallback"], false);
+        let p_apps = pinned_val["apps"].as_array().unwrap();
+        assert_eq!(p_apps.len(), 2);
+        assert_eq!(p_apps[0]["app_id"], "steam");
+        assert_eq!(p_apps[0]["installed"], false);
+        assert_eq!(p_apps[0]["pinned"], true);
+        assert_eq!(p_apps[1]["app_id"], "vscode");
+        assert_eq!(p_apps[1]["installed"], true);
+        assert_eq!(p_apps[1]["pinned"], true);
     }
 
     #[test]

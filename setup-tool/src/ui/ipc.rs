@@ -573,6 +573,7 @@ pub(super) fn handle_ipc_command(cmd: IpcCommand, ctx: &mut IpcContext<'_>) {
                             theme,
                             minimize_to_tray,
                             auto_start,
+                            overlay_enabled,
                         } => {
                             if let Some(l) = lang.as_deref().and_then(crate::i18n::normalize_lang) {
                                 crate::i18n::set_english(l == "en");
@@ -597,6 +598,13 @@ pub(super) fn handle_ipc_command(cmd: IpcCommand, ctx: &mut IpcContext<'_>) {
                             if let Some(a) = auto_start {
                                 crate::tray::set_auto_start_enabled(a);
                                 controller.auto_start = crate::tray::is_auto_start_enabled();
+                            }
+                            if let Some(o) = overlay_enabled {
+                                controller.overlay_enabled = o;
+                                prefs.overlay_enabled = Some(o);
+                                if let Some(ref th) = tray_handle {
+                                    th.update_state(build_tray_state(controller));
+                                }
                             }
                             crate::i18n::save_prefs(prefs);
                             let json = controller.to_json();

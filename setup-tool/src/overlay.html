@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="__LANG__" data-theme="__THEME__">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>/*__OVERLAY_CSS__*/</style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">__LOGO_SYMBOL__</svg>
+  <div id="overlay-root" class="overlay-root">
+    <button id="pill-shell" class="pill-btn" type="button" style="display:none;" aria-label="Laptop Setup">
+      <svg class="pill-logo" aria-hidden="true"><use href="#app-logo"></use></svg>
+    </button>
+
+    <div id="dock-shell" class="dock-shell" style="display:none;">
+      <div id="dock-head" class="dock-head">
+        <div class="dock-brand">
+          <div class="dock-mark" aria-hidden="true">
+            <svg class="dock-logo"><use href="#app-logo"></use></svg>
+          </div>
+          <span id="dock-title" class="dock-title"></span>
+          <span id="dock-badge" class="dock-badge"></span>
+        </div>
+        <div class="dock-actions">
+          <button id="btn-collapse" class="icon-btn" type="button" aria-label="Collapse">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+          <button id="btn-open-main" class="icon-btn" type="button" aria-label="Open Laptop Setup">
+            <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" y1="14" x2="21" y2="3"></line>
+            </svg>
+          </button>
+          <button id="btn-hide-overlay" class="icon-btn icon-btn-close" type="button" aria-label="Hide overlay">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="dock-body">
+        <div id="dock-grid" class="dock-grid"></div>
+        <div id="dock-empty" class="dock-empty" style="display:none;">
+          <div id="dock-empty-text" class="dock-empty-text"></div>
+          <button id="btn-empty-open" class="empty-open-btn" type="button"></button>
+        </div>
+      </div>
+    </div>
+  </div>
+<script>/*__OVERLAY_JS__*/</script>
+</body>
+</html>

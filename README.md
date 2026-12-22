@@ -8,7 +8,7 @@ Standalone Windows utility (`~1.2 MB` single `.exe`) for inspecting installed so
 
 ## Download
 
-**[LaptopSetup-v0.5.1-win-x64.exe](../../releases/latest/download/LaptopSetup-v0.5.1-win-x64.exe)**
+**[LaptopSetup-v0.5.2-win-x64.exe](../../releases/latest/download/LaptopSetup-v0.5.2-win-x64.exe)**
 
 Download and run the installer on Windows 10/11 (x64) to choose your destination folder, create Desktop & Start Menu shortcuts, and launch **Laptop Setup**. No external runtime required (if Edge WebView2 is missing on a stripped Windows 10 image, the binary offers an automatic bootstrapper prompt).
 

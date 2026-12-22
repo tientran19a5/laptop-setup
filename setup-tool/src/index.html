@@ -181,6 +181,16 @@
         </div>
         <div class="setting-row">
           <div class="setting-text">
+            <div class="setting-name" data-i18n="setDesktopOverlay"></div>
+            <div class="setting-desc" data-i18n="setDesktopOverlayDesc"></div>
+          </div>
+          <label class="switch">
+            <input id="chk-desktop-overlay" type="checkbox" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
             <div class="setting-name" data-i18n="setWinget"></div>
             <div class="setting-desc" data-i18n="setWingetDesc"></div>
           </div>
@@ -289,6 +299,9 @@
       </div>
 
       <div class="toolbar-right">
+        <button id="btn-toggle-overlay" class="btn btn-outline" type="button" style="display:none;">
+          <span id="lbl-toggle-overlay"></span>
+        </button>
         <button id="btn-manage-pins" class="btn btn-outline" type="button" style="display:none;">
           <span id="lbl-manage-pins"></span>
         </button>
