@@ -9,9 +9,10 @@ mod shell;
 mod version;
 
 pub use ffi::{
-    attach_parent_console_if_needed, expand_env_vars, to_wide, BOOL, CSIDL_DESKTOPDIRECTORY,
-    CSIDL_PROGRAMS, DWORD, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HWND, IDOK, KEY_SET_VALUE,
-    LPARAM, MB_ICONINFORMATION, MB_OKCANCEL, REG_SZ, UINT,
+    attach_parent_console_if_needed, expand_env_vars, to_wide, BOOL,
+    CSIDL_COMMON_DESKTOPDIRECTORY, CSIDL_DESKTOPDIRECTORY, CSIDL_PROGRAMS, DWORD, HKEY,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HWND, IDOK, KEY_SET_VALUE, LPARAM, MB_ICONINFORMATION,
+    MB_OKCANCEL, REG_SZ, UINT,
 };
 pub use registry::{
     broadcast_font_change, clean_stale_steam_hkcu_path, enumerate_uninstall_entries,

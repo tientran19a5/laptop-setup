@@ -574,6 +574,7 @@ pub(super) fn handle_ipc_command(cmd: IpcCommand, ctx: &mut IpcContext<'_>) {
                             minimize_to_tray,
                             auto_start,
                             overlay_enabled,
+                            create_desktop_shortcuts,
                         } => {
                             if let Some(l) = lang.as_deref().and_then(crate::i18n::normalize_lang) {
                                 crate::i18n::set_english(l == "en");
@@ -605,6 +606,10 @@ pub(super) fn handle_ipc_command(cmd: IpcCommand, ctx: &mut IpcContext<'_>) {
                                 if let Some(ref th) = tray_handle {
                                     th.update_state(build_tray_state(controller));
                                 }
+                            }
+                            if let Some(d) = create_desktop_shortcuts {
+                                controller.create_desktop_shortcuts = d;
+                                prefs.create_desktop_shortcuts = Some(d);
                             }
                             crate::i18n::save_prefs(prefs);
                             let json = controller.to_json();

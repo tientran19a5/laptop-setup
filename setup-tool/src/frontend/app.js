@@ -103,6 +103,9 @@
   document.getElementById('chk-desktop-overlay').addEventListener('change', (e) => {
     send({ cmd: 'set_prefs', overlay_enabled: e.currentTarget.checked });
   });
+  document.getElementById('chk-create-desktop-icons').addEventListener('change', (e) => {
+    send({ cmd: 'set_prefs', create_desktop_shortcuts: e.currentTarget.checked });
+  });
   document.getElementById('btn-toggle-overlay').addEventListener('click', () => {
     send({ cmd: 'set_prefs', overlay_enabled: !(latestState.overlay_enabled !== false) });
   });

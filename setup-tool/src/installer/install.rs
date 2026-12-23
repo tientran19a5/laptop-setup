@@ -1,3 +1,4 @@
+use super::desktop_shortcuts::{cleanup_new_desktop_shortcuts, DesktopShortcutSnapshot};
 use super::download::{clean_progress_line, download_file_with_progress, resolve_github_latest_url};
 use super::events::{spawn_os_worker, BusyGuard, EventBus, TempDirGuard, WorkerEvent};
 use super::fnm::{finalize_fnm_post_install, install_node_with_fnm};
@@ -66,7 +67,12 @@ pub fn sanitize_custom_dir(raw: &str) -> Result<Option<String>, String> {
 }
 
 /// Builds Inno Setup arguments for direct execution and `--override` string for Winget.
-pub fn build_inno_args(custom_dir: Option<&str>, merge_tasks: &str) -> (Vec<String>, String) {
+pub fn build_inno_args(
+    custom_dir: Option<&str>,
+    merge_tasks: &str,
+    desktop_icon_task: Option<&str>,
+    create_desktop_shortcuts: bool,
+) -> (Vec<String>, String) {
     let mut direct_args = vec![
         "/VERYSILENT".to_string(),
         "/SUPPRESSMSGBOXES".to_string(),
@@ -88,16 +94,35 @@ pub fn build_inno_args(custom_dir: Option<&str>, merge_tasks: &str) -> (Vec<Stri
         }
     }
 
-    if !merge_tasks.trim().is_empty() {
-        direct_args.push(format!("/MERGETASKS={}", merge_tasks));
-        override_parts.push(format!("/MERGETASKS={}", merge_tasks));
+    let mut tasks: Vec<String> = merge_tasks
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    if !create_desktop_shortcuts {
+        if let Some(task) = desktop_icon_task.map(str::trim).filter(|t| !t.is_empty()) {
+            let deny_task = format!("!{}", task);
+            if !tasks.iter().any(|t| t.eq_ignore_ascii_case(&deny_task)) {
+                tasks.push(deny_task);
+            }
+        }
+    }
+    let effective_tasks = tasks.join(",");
+    if !effective_tasks.is_empty() {
+        direct_args.push(format!("/MERGETASKS={}", effective_tasks));
+        override_parts.push(format!("/MERGETASKS={}", effective_tasks));
     }
 
     (direct_args, override_parts.join(" "))
 }
 
 /// Builds the `winget install` argument list for the given `AppSpec` and optional custom directory.
-pub fn build_winget_install_args(spec: &AppSpec, dir_hint: Option<&str>) -> Vec<String> {
+pub fn build_winget_install_args(
+    spec: &AppSpec,
+    dir_hint: Option<&str>,
+    create_desktop_shortcuts: bool,
+) -> Vec<String> {
     let mut wg_args = vec![
         "install".to_string(),
         "--id".to_string(),
@@ -113,8 +138,16 @@ pub fn build_winget_install_args(spec: &AppSpec, dir_hint: Option<&str>) -> Vec<
     ];
 
     match spec.installer_kind {
-        InstallerKind::InnoSetup { merge_tasks } => {
-            let (_, winget_override) = build_inno_args(dir_hint, merge_tasks);
+        InstallerKind::InnoSetup {
+            merge_tasks,
+            desktop_icon_task,
+        } => {
+            let (_, winget_override) = build_inno_args(
+                dir_hint,
+                merge_tasks,
+                desktop_icon_task,
+                create_desktop_shortcuts,
+            );
             if !winget_override.is_empty() {
                 wg_args.push("--override".to_string());
                 wg_args.push(winget_override);
@@ -362,6 +395,7 @@ pub fn install_app_async(
     git_cfg: Option<(Option<String>, Option<String>)>,
     terminal_dir_cfg: Option<(String, String, String)>,
     node_version: Option<String>,
+    create_desktop_shortcuts: bool,
     bus: EventBus,
 ) {
     spawn_os_worker(move || {
@@ -452,7 +486,9 @@ pub fn install_app_async(
                 spec.name, spec.winget_id
             )));
 
-            let wg_args = build_winget_install_args(spec, dir_hint);
+            let wg_args = build_winget_install_args(spec, dir_hint, create_desktop_shortcuts);
+            let winget_desktop_snapshot =
+                (!create_desktop_shortcuts).then(DesktopShortcutSnapshot::capture);
 
             let spawned = Command::new("winget")
                 .args(&wg_args)
@@ -491,6 +527,9 @@ pub fn install_app_async(
                 let exit_status = child.wait();
                 let exit_code = exit_status.as_ref().ok().and_then(|s| s.code());
                 let verified = detect_app(spec, dir_hint);
+                if let Some(ref snap) = winget_desktop_snapshot {
+                    cleanup_new_desktop_shortcuts(snap, spec.name, &bus);
+                }
                 if is_winget_ok_code(exit_code) && verified.is_installed() {
                     dir_guard.keep = true;
                     bus.push(WorkerEvent::Log(crate::tr!(
@@ -650,9 +689,20 @@ pub fn install_app_async(
         };
         bus.push(WorkerEvent::Log(installer_log));
 
+        let direct_desktop_snapshot =
+            (!create_desktop_shortcuts).then(DesktopShortcutSnapshot::capture);
+
         let run_res = match spec.installer_kind {
-            InstallerKind::InnoSetup { merge_tasks } => {
-                let (direct_args, _) = build_inno_args(dir_hint, merge_tasks);
+            InstallerKind::InnoSetup {
+                merge_tasks,
+                desktop_icon_task,
+            } => {
+                let (direct_args, _) = build_inno_args(
+                    dir_hint,
+                    merge_tasks,
+                    desktop_icon_task,
+                    create_desktop_shortcuts,
+                );
                 Command::new(&temp_path)
                     .args(&direct_args)
                     .creation_flags(CREATE_NO_WINDOW)
@@ -715,6 +765,9 @@ pub fn install_app_async(
             Ok(out) => {
                 let exit_code = out.status.code();
                 let verified = detect_app(spec, dir_hint);
+                if let Some(ref snap) = direct_desktop_snapshot {
+                    cleanup_new_desktop_shortcuts(snap, spec.name, &bus);
+                }
                 if is_installer_ok_code(exit_code) && verified.is_installed() {
                     dir_guard.keep = true;
                     bus.push(WorkerEvent::Log(crate::tr!(
@@ -767,19 +820,51 @@ mod tests {
         let (direct, override_str) = build_inno_args(
             Some(r"C:\Resources\Applications\Microsoft VS Code"),
             "!runcode,addtopath",
+            Some("desktopicon"),
+            false,
         );
         assert!(direct.contains(&r"/DIR=C:\Resources\Applications\Microsoft VS Code".to_string()));
-        assert!(direct.contains(&"/MERGETASKS=!runcode,addtopath".to_string()));
+        assert!(direct.contains(&"/MERGETASKS=!runcode,addtopath,!desktopicon".to_string()));
         assert!(override_str.contains(r#"/DIR="C:\Resources\Applications\Microsoft VS Code""#));
-        assert!(override_str.contains("/MERGETASKS=!runcode,addtopath"));
+        assert!(override_str.contains("/MERGETASKS=!runcode,addtopath,!desktopicon"));
     }
 
     #[test]
     fn test_build_inno_args_default_dir() {
-        let (direct, override_str) = build_inno_args(None, "!runcode,addtopath");
+        let (direct, override_str) = build_inno_args(None, "!runcode,addtopath", None, false);
         assert!(!direct.iter().any(|a| a.starts_with("/DIR=")));
         assert!(!override_str.contains("/DIR="));
         assert!(direct.contains(&"/VERYSILENT".to_string()));
+        assert!(direct.contains(&"/MERGETASKS=!runcode,addtopath".to_string()));
+    }
+
+    #[test]
+    fn test_build_inno_args_desktop_icon_task_opt_in_and_git_excluded() {
+        let vscode = APPS.iter().find(|a| a.id == "vscode").unwrap();
+        let wg_no_icon = build_winget_install_args(vscode, None, false);
+        let ov_no_icon = wg_no_icon
+            .iter()
+            .position(|a| a == "--override")
+            .and_then(|i| wg_no_icon.get(i + 1))
+            .unwrap();
+        assert!(ov_no_icon.contains("!desktopicon"));
+
+        let wg_with_icon = build_winget_install_args(vscode, None, true);
+        let ov_with_icon = wg_with_icon
+            .iter()
+            .position(|a| a == "--override")
+            .and_then(|i| wg_with_icon.get(i + 1))
+            .unwrap();
+        assert!(!ov_with_icon.contains("!desktopicon"));
+
+        let git = APPS.iter().find(|a| a.id == "git").unwrap();
+        let git_args = build_winget_install_args(git, None, false);
+        let git_ov = git_args
+            .iter()
+            .position(|a| a == "--override")
+            .and_then(|i| git_args.get(i + 1))
+            .unwrap();
+        assert!(!git_ov.contains("!desktopicon"));
     }
 
     #[test]
@@ -914,14 +999,14 @@ mod tests {
 
         for id in ["winrar", "qbittorrent", "telegram", "crystaldiskinfo", "vlc"] {
             let spec = APPS.iter().find(|a| a.id == id).unwrap();
-            let with_loc = build_winget_install_args(spec, Some(target));
+            let with_loc = build_winget_install_args(spec, Some(target), false);
             let pos = with_loc
                 .iter()
                 .position(|arg| arg == "--location")
                 .unwrap_or_else(|| panic!("expected --location for {id}"));
             assert_eq!(with_loc.get(pos + 1).map(String::as_str), Some(target));
 
-            let without_loc = build_winget_install_args(spec, None);
+            let without_loc = build_winget_install_args(spec, None, false);
             assert!(
                 !without_loc.iter().any(|arg| arg == "--location"),
                 "did not expect --location for {id} when dir_hint is None"
@@ -930,7 +1015,7 @@ mod tests {
 
         for id in ["foxit-pdf-reader", "zalo", "google-drive"] {
             let spec = APPS.iter().find(|a| a.id == id).unwrap();
-            let args = build_winget_install_args(spec, Some(target));
+            let args = build_winget_install_args(spec, Some(target), false);
             assert!(
                 !args.iter().any(|arg| arg == "--location"),
                 "did not expect --location for WingetOnly app {id}"

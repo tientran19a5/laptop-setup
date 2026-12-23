@@ -516,6 +516,8 @@
     if (autoStartEl) autoStartEl.checked = !!s.auto_start;
     const overlayChkEl = document.getElementById('chk-desktop-overlay');
     if (overlayChkEl) overlayChkEl.checked = s.overlay_enabled !== false;
+    const desktopIconsChkEl = document.getElementById('chk-create-desktop-icons');
+    if (desktopIconsChkEl) desktopIconsChkEl.checked = !!s.create_desktop_shortcuts;
 
     const upBtn = document.getElementById('btn-self-update');
     if (s.update_available) {

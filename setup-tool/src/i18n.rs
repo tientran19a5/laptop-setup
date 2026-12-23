@@ -45,6 +45,8 @@ pub struct Prefs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minimize_to_tray: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create_desktop_shortcuts: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay_enabled: Option<bool>,
@@ -116,6 +118,10 @@ pub fn resolve_lang(prefs: &Prefs) -> &'static str {
 
 pub fn resolve_minimize_to_tray(prefs: &Prefs) -> bool {
     prefs.minimize_to_tray.unwrap_or(true)
+}
+
+pub fn resolve_create_desktop_shortcuts(prefs: &Prefs) -> bool {
+    prefs.create_desktop_shortcuts.unwrap_or(false)
 }
 
 pub fn resolve_overlay_enabled(prefs: &Prefs) -> bool {
@@ -204,6 +210,7 @@ mod tests {
             terminal_line_height: Some("1.35".into()),
             pinned_apps: vec!["vscode".into(), "terminal".into()],
             minimize_to_tray: Some(false),
+            create_desktop_shortcuts: Some(true),
             launch_dir: Some(r"D:\Downloads".into()),
             overlay_enabled: Some(true),
             overlay_collapsed: Some(true),
@@ -277,5 +284,28 @@ mod tests {
         assert_eq!(back.overlay_rel_x, Some(0.88));
         assert_eq!(back.overlay_rel_y, Some(0.03));
         assert_eq!(back.overlay_work_rect, Some([0, 0, 1920, 1032]));
+    }
+
+    #[test]
+    fn test_prefs_create_desktop_shortcuts_default_false_and_roundtrip() {
+        let legacy: Prefs = serde_json::from_str(r#"{"lang":"vi"}"#).unwrap();
+        assert_eq!(legacy.create_desktop_shortcuts, None);
+        assert!(!resolve_create_desktop_shortcuts(&legacy));
+
+        let enabled = Prefs {
+            create_desktop_shortcuts: Some(true),
+            ..Default::default()
+        };
+        assert!(resolve_create_desktop_shortcuts(&enabled));
+        let json = serde_json::to_string(&enabled).unwrap();
+        let back: Prefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.create_desktop_shortcuts, Some(true));
+        assert!(resolve_create_desktop_shortcuts(&back));
+
+        let disabled = Prefs {
+            create_desktop_shortcuts: Some(false),
+            ..Default::default()
+        };
+        assert!(!resolve_create_desktop_shortcuts(&disabled));
     }
 }

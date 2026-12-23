@@ -2,7 +2,10 @@ pub const DEFAULT_BASE_DIR: &str = r"C:\Installers";
 
 #[derive(Debug, Clone, Copy)]
 pub enum InstallerKind {
-    InnoSetup { merge_tasks: &'static str },
+    InnoSetup {
+        merge_tasks: &'static str,
+        desktop_icon_task: Option<&'static str>,
+    },
     WixMsi { location_prop: &'static str },
     Nsis,
     Msix,
@@ -92,6 +95,7 @@ pub const APPS: &[AppSpec] = &[
         installer_filename: "VSCodeUserSetup-x64.exe",
         installer_kind: InstallerKind::InnoSetup {
             merge_tasks: "!runcode,addcontextmenufiles,addcontextmenufolders,associatewithfiles,addtopath",
+            desktop_icon_task: Some("desktopicon"),
         },
     },
     AppSpec {
@@ -178,7 +182,10 @@ pub const APPS: &[AppSpec] = &[
             "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe",
         ],
         installer_filename: "GitSetup-x64.exe",
-        installer_kind: InstallerKind::InnoSetup { merge_tasks: "" },
+        installer_kind: InstallerKind::InnoSetup {
+            merge_tasks: "",
+            desktop_icon_task: None,
+        },
     },
     AppSpec {
         id: "nodejs",

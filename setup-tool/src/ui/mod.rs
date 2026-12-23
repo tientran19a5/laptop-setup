@@ -193,6 +193,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
         crate::i18n::resolve_overlay_enabled(&prefs)
     };
     controller.overlay_collapsed = crate::i18n::resolve_overlay_collapsed(&prefs);
+    controller.create_desktop_shortcuts = crate::i18n::resolve_create_desktop_shortcuts(&prefs);
 
     let tray_handle = if setup_mode {
         None

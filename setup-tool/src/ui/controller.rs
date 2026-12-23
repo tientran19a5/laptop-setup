@@ -71,6 +71,7 @@ pub(super) struct AppController {
     pub(super) auto_start: bool,
     pub(super) overlay_enabled: bool,
     pub(super) overlay_collapsed: bool,
+    pub(super) create_desktop_shortcuts: bool,
     pub(super) setup_mode: bool,
     pub(super) wizard_dir: String,
     pub(super) wizard_installing: bool,
@@ -155,6 +156,7 @@ impl AppController {
             auto_start: false,
             overlay_enabled: true,
             overlay_collapsed: false,
+            create_desktop_shortcuts: false,
             setup_mode: false,
             wizard_dir: crate::self_install::default_wizard_install_dir(),
             wizard_installing: false,
@@ -532,6 +534,7 @@ impl AppController {
                             git_cfg,
                             terminal_dir_cfg,
                             node_version,
+                            self.create_desktop_shortcuts,
                             self.bus.clone(),
                         );
                         break;
@@ -986,6 +989,7 @@ impl AppController {
             minimize_to_tray: self.minimize_to_tray,
             auto_start: self.auto_start,
             overlay_enabled: self.overlay_enabled,
+            create_desktop_shortcuts: self.create_desktop_shortcuts,
             setup_mode: self.setup_mode,
             wizard_dir: &self.wizard_dir,
             wizard_installing: self.wizard_installing,
@@ -1670,10 +1674,23 @@ mod tests {
             assert!(html.contains(r#"id="install-modal""#));
             assert!(html.contains(r#"id="btn-install-confirm""#));
             assert!(html.contains(r#"id="btn-cancel-queue""#));
+            assert!(html.contains(r#"id="chk-create-desktop-icons""#));
             assert!(html.contains("openInstallModal"));
             assert!(html.contains("confirmInstallBatchTitle"));
             assert!(html.contains("userEditedTermInputs.delete('dir')"));
         }
+    }
+
+    #[test]
+    fn test_create_desktop_shortcuts_defaults_false_in_dashboard_payload() {
+        let bus = EventBus::new();
+        let mut ctrl = AppController::new(APPS, bus, "en", "dark", None);
+        let p0: serde_json::Value = serde_json::from_str(&ctrl.to_json()).unwrap();
+        assert_eq!(p0["create_desktop_shortcuts"], false);
+
+        ctrl.create_desktop_shortcuts = true;
+        let p1: serde_json::Value = serde_json::from_str(&ctrl.to_json()).unwrap();
+        assert_eq!(p1["create_desktop_shortcuts"], true);
     }
 
     #[test]

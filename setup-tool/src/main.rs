@@ -77,6 +77,11 @@ fn main() {
         std::process::exit(code);
     }
 
+    if args.get(1).map(String::as_str) == Some("--remove-desktop-shortcuts") {
+        let code = installer::run_elevated_remove_desktop_shortcuts(&args[2..]);
+        std::process::exit(code);
+    }
+
     updater::cleanup_old_binary_async();
 
     if std::env::args().any(|a| a == "--check") {

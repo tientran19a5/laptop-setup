@@ -170,6 +170,8 @@ pub(super) enum IpcCommand {
         auto_start: Option<bool>,
         #[serde(default)]
         overlay_enabled: Option<bool>,
+        #[serde(default)]
+        create_desktop_shortcuts: Option<bool>,
     },
     CopyLogs,
 }
@@ -236,6 +238,7 @@ pub(super) struct DashboardPayload<'a> {
     pub(super) minimize_to_tray: bool,
     pub(super) auto_start: bool,
     pub(super) overlay_enabled: bool,
+    pub(super) create_desktop_shortcuts: bool,
     pub(super) setup_mode: bool,
     pub(super) wizard_dir: &'a str,
     pub(super) wizard_installing: bool,

@@ -1,3 +1,4 @@
+mod desktop_shortcuts;
 mod download;
 mod events;
 mod fnm;
@@ -6,6 +7,7 @@ mod install;
 mod uninstall;
 mod upgrades;
 
+pub use desktop_shortcuts::run_elevated_remove_desktop_shortcuts;
 pub use download::{bootstrap_webview2, ensure_winget_installed_async};
 pub use events::{
     is_window_visible, scan_all_async, set_window_visible, start_background_app_watcher,
