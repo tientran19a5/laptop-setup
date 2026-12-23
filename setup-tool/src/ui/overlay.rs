@@ -14,6 +14,7 @@ const OVERLAY_HTML: &str = include_str!("../overlay.html");
 const OVERLAY_CSS: &str = include_str!("../overlay.css");
 const OVERLAY_JS: &str = include_str!("../frontend/overlay.js");
 
+const GWLP_HWNDPARENT: i32 = -8;
 const GWL_EXSTYLE: i32 = -20;
 const WS_EX_TOPMOST: isize = 0x0000_0008;
 const WS_EX_TRANSPARENT: isize = 0x0000_0020;
@@ -23,6 +24,7 @@ const WS_EX_NOACTIVATE: isize = 0x0800_0000;
 const DWMWA_CLOAKED: DWORD = 14;
 const GW_HWNDNEXT: UINT = 2;
 const GW_HWNDPREV: UINT = 3;
+const GW_OWNER: UINT = 4;
 const HWND_TOP: HWND = null_mut();
 const HWND_BOTTOM: HWND = std::ptr::without_provenance_mut(1);
 const SWP_NOSIZE: UINT = 0x0001;
@@ -409,6 +411,42 @@ unsafe fn is_already_at_desktop_layer(hwnd: HWND, desktop: HWND) -> bool {
     is_layer_order_already_valid(desktop_seen_above, &below_entries)
 }
 
+fn should_update_desktop_owner(current_owner: isize, desktop: isize) -> bool {
+    desktop != 0 && current_owner != desktop
+}
+
+/// Attaches the overlay window's Win32 owner (`GWLP_HWNDPARENT`, not `SetParent`) to the
+/// Desktop host (`Progman` / `WorkerW`) so "Show desktop" (`Win+D` / taskbar Show desktop)
+/// atomically keeps the overlay above the desktop without hiding or flickering it.
+fn attach_desktop_owner_for(hwnd: HWND, desktop: HWND) {
+    if hwnd.is_null() || desktop.is_null() || hwnd == desktop {
+        return;
+    }
+    unsafe {
+        let current_owner = GetWindow(hwnd, GW_OWNER);
+        if should_update_desktop_owner(current_owner as isize, desktop as isize) {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, desktop as isize);
+        }
+    }
+}
+
+fn attach_desktop_owner(hwnd: HWND) {
+    if let Some(desktop) = find_desktop_host_hwnd() {
+        attach_desktop_owner_for(hwnd, desktop);
+    }
+}
+
+fn detach_desktop_owner(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if !GetWindow(hwnd, GW_OWNER).is_null() {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+        }
+    }
+}
+
 fn place_above_desktop(hwnd: HWND) {
     if hwnd.is_null() {
         return;
@@ -422,6 +460,7 @@ fn place_above_desktop(hwnd: HWND) {
         let Some(desktop) = find_desktop_host_hwnd() else {
             return;
         };
+        attach_desktop_owner_for(hwnd, desktop);
 
         if is_already_at_desktop_layer(hwnd, desktop) {
             return;
@@ -774,6 +813,7 @@ impl DesktopOverlay {
 
         let hwnd = window.hwnd() as HWND;
         apply_toolwindow_style(hwnd);
+        attach_desktop_owner(hwnd);
 
         let scale = window.scale_factor();
         let monitors = monitor_work_rects(Some(&window));
@@ -863,6 +903,7 @@ impl DesktopOverlay {
         let hwnd = self.window.hwnd() as HWND;
         if visible {
             let prev_fg = unsafe { GetForegroundWindow() };
+            attach_desktop_owner(hwnd);
             self.apply_resolved_position();
             // Keep tao's internal WindowFlags::VISIBLE in sync so later resizes never hide it.
             self.window.set_visible(true);
@@ -874,6 +915,7 @@ impl DesktopOverlay {
                 }
             }
         } else {
+            detach_desktop_owner(hwnd);
             self.window.set_visible(false);
         }
     }
@@ -1059,6 +1101,12 @@ impl DesktopOverlay {
     }
 }
 
+impl Drop for DesktopOverlay {
+    fn drop(&mut self) {
+        detach_desktop_owner(self.window.hwnd() as HWND);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1232,5 +1280,13 @@ mod tests {
             false,
             &[(true, false), (false, true)]
         ));
+    }
+
+    #[test]
+    fn test_should_update_desktop_owner() {
+        assert!(should_update_desktop_owner(0, 0x1011E));
+        assert!(should_update_desktop_owner(0x10000, 0x1011E));
+        assert!(!should_update_desktop_owner(0x1011E, 0x1011E));
+        assert!(!should_update_desktop_owner(0, 0));
     }
 }
