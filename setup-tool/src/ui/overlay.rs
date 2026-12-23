@@ -18,8 +18,10 @@ const GWL_EXSTYLE: i32 = -20;
 const WS_EX_TOPMOST: isize = 0x0000_0008;
 const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
 const WS_EX_APPWINDOW: isize = 0x0004_0000;
+const GW_HWNDNEXT: UINT = 2;
 const GW_HWNDPREV: UINT = 3;
 const HWND_TOP: HWND = null_mut();
+const HWND_BOTTOM: HWND = std::ptr::without_provenance_mut(1);
 const SWP_NOSIZE: UINT = 0x0001;
 const SWP_NOMOVE: UINT = 0x0002;
 const SWP_NOZORDER: UINT = 0x0004;
@@ -76,6 +78,7 @@ type HDC = *mut std::ffi::c_void;
 
 #[link(name = "user32")]
 extern "system" {
+    fn GetShellWindow() -> HWND;
     fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
     fn FindWindowExW(
         hWndParent: HWND,
@@ -208,8 +211,16 @@ fn make_placement(x: i32, y: i32, w: i32, h: i32, work: (i32, i32, i32, i32)) ->
 
 fn find_desktop_host_hwnd() -> Option<HWND> {
     unsafe {
-        let progman_w = to_wide("Progman");
         let defview_w = to_wide("SHELLDLL_DefView");
+        let shell = GetShellWindow();
+        if !shell.is_null() && IsWindowVisible(shell) != 0 {
+            let defview = FindWindowExW(shell, null_mut(), defview_w.as_ptr(), null());
+            if !defview.is_null() {
+                return Some(shell);
+            }
+        }
+
+        let progman_w = to_wide("Progman");
         let workerw_w = to_wide("WorkerW");
 
         let progman = FindWindowW(progman_w.as_ptr(), null());
@@ -234,7 +245,9 @@ fn find_desktop_host_hwnd() -> Option<HWND> {
             }
         }
 
-        if !progman.is_null() && IsWindowVisible(progman) != 0 {
+        if !shell.is_null() && IsWindowVisible(shell) != 0 {
+            Some(shell)
+        } else if !progman.is_null() && IsWindowVisible(progman) != 0 {
             Some(progman)
         } else {
             None
@@ -281,6 +294,28 @@ fn set_window_pos_sync(hwnd: HWND, x: i32, y: i32) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZOrderTarget {
+    Top,
+    Bottom,
+    After(isize),
+}
+
+fn select_desktop_zorder_target(
+    prev_is_null: bool,
+    next_is_null: bool,
+    first_non_topmost_above_desktop: Option<isize>,
+) -> ZOrderTarget {
+    if let Some(target) = first_non_topmost_above_desktop {
+        return ZOrderTarget::After(target);
+    }
+    if prev_is_null && next_is_null {
+        ZOrderTarget::Bottom
+    } else {
+        ZOrderTarget::Top
+    }
+}
+
 fn place_above_desktop(hwnd: HWND) {
     if hwnd.is_null() {
         return;
@@ -296,11 +331,12 @@ fn place_above_desktop(hwnd: HWND) {
         };
 
         let immediate_prev = GetWindow(desktop, GW_HWNDPREV);
-        if immediate_prev == hwnd {
+        if !immediate_prev.is_null() && immediate_prev == hwnd {
             return;
         }
+        let immediate_next = GetWindow(desktop, GW_HWNDNEXT);
 
-        let mut insert_after = HWND_TOP;
+        let mut first_non_topmost_above_desktop = None;
         let mut cur = immediate_prev;
         let mut steps = 0usize;
         while !cur.is_null() && steps < 512 {
@@ -308,14 +344,23 @@ fn place_above_desktop(hwnd: HWND) {
             if cur != hwnd {
                 let ex = GetWindowLongPtrW(cur, GWL_EXSTYLE);
                 if (ex & WS_EX_TOPMOST) != 0 {
-                    insert_after = HWND_TOP;
                     break;
                 }
-                insert_after = cur;
+                first_non_topmost_above_desktop = Some(cur as isize);
                 break;
             }
             cur = GetWindow(cur, GW_HWNDPREV);
         }
+
+        let insert_after = match select_desktop_zorder_target(
+            immediate_prev.is_null(),
+            immediate_next.is_null(),
+            first_non_topmost_above_desktop,
+        ) {
+            ZOrderTarget::Top => HWND_TOP,
+            ZOrderTarget::Bottom => HWND_BOTTOM,
+            ZOrderTarget::After(raw) => raw as HWND,
+        };
 
         if insert_after != hwnd {
             SetWindowPos(
@@ -1025,5 +1070,21 @@ mod tests {
         assert_eq!(compute_max_grid_height((0, 0, 800, 200), 1.0), 140);
         // Large screen caps grid height at 348.
         assert_eq!(compute_max_grid_height((0, 0, 1920, 1032), 1.0), 348);
+    }
+
+    #[test]
+    fn test_select_desktop_zorder_target_uses_bottom_for_isolated_win11_band() {
+        assert_eq!(
+            select_desktop_zorder_target(true, true, None),
+            ZOrderTarget::Bottom
+        );
+        assert_eq!(
+            select_desktop_zorder_target(false, true, Some(0x1234)),
+            ZOrderTarget::After(0x1234)
+        );
+        assert_eq!(
+            select_desktop_zorder_target(false, true, None),
+            ZOrderTarget::Top
+        );
     }
 }
