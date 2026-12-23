@@ -516,8 +516,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                 }
                 crate::tray::TrayAction::DisplayChanged => {
                     if let Some(ref mut ov) = desktop_overlay {
-                        ov.adapt_to_screen();
-                        if ov.ready {
+                        if ov.adapt_to_screen() && ov.ready {
                             ov.apply_state(
                                 &controller
                                     .build_overlay_json_with_max_grid_height(ov.max_grid_height()),
@@ -544,7 +543,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     launch_app_by_id(&mut controller, &app_id);
                     let json = controller.to_json();
                     let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
-                    if let Some(ref ov) = desktop_overlay {
+                    if let Some(ref mut ov) = desktop_overlay {
                         if ov.ready {
                             ov.apply_state(
                                 &controller
@@ -594,7 +593,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                             let json = controller.to_json();
                             let _ = webview
                                 .evaluate_script(&format!("window.__applyState({});", json));
-                            if let Some(ref ov) = desktop_overlay {
+                            if let Some(ref mut ov) = desktop_overlay {
                                 if ov.ready {
                                     ov.apply_state(
                                         &controller.build_overlay_json_with_max_grid_height(
@@ -616,7 +615,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                             controller.overlay_collapsed = collapsed;
                             prefs.overlay_collapsed = Some(collapsed);
                             crate::i18n::save_prefs(&prefs);
-                            if let Some(ref ov) = desktop_overlay {
+                            if let Some(ref mut ov) = desktop_overlay {
                                 if ov.ready {
                                     ov.apply_state(
                                         &controller.build_overlay_json_with_max_grid_height(
@@ -724,7 +723,7 @@ pub fn run_gui(start_in_tray: bool, setup_mode: bool) {
                     }
                     let json = controller.to_json();
                     let _ = webview.evaluate_script(&format!("window.__applyState({});", json));
-                    if let Some(ref ov) = desktop_overlay {
+                    if let Some(ref mut ov) = desktop_overlay {
                         if ov.ready {
                             ov.apply_state(
                                 &controller

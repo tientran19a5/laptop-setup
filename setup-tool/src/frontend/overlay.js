@@ -31,6 +31,7 @@
   let lastResizeW = 0;
   let lastResizeH = 0;
   let lastGridSig = '';
+  let lastLayoutKey = '';
 
   function T(key) {
     return (STR[curLang] && STR[curLang][key]) || STR.en[key] || key;
@@ -146,7 +147,14 @@
       }
     }
 
-    scheduleResize();
+    const maxGridH = (typeof state.max_grid_height === 'number' && state.max_grid_height >= 120)
+      ? Math.round(state.max_grid_height)
+      : 348;
+    const layoutKey = `${collapsed ? '1' : '0'}|${maxGridH}|${lastGridSig}|${apps.length}`;
+    if (layoutKey !== lastLayoutKey) {
+      lastLayoutKey = layoutKey;
+      scheduleResize();
+    }
   };
 
   // Dragging expanded dock header

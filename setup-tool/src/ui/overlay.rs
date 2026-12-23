@@ -16,8 +16,11 @@ const OVERLAY_JS: &str = include_str!("../frontend/overlay.js");
 
 const GWL_EXSTYLE: i32 = -20;
 const WS_EX_TOPMOST: isize = 0x0000_0008;
+const WS_EX_TRANSPARENT: isize = 0x0000_0020;
 const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
 const WS_EX_APPWINDOW: isize = 0x0004_0000;
+const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+const DWMWA_CLOAKED: DWORD = 14;
 const GW_HWNDNEXT: UINT = 2;
 const GW_HWNDPREV: UINT = 3;
 const HWND_TOP: HWND = null_mut();
@@ -114,6 +117,16 @@ extern "system" {
     fn SetForegroundWindow(hWnd: HWND) -> BOOL;
     fn ReleaseCapture() -> BOOL;
     fn SendMessageW(hWnd: HWND, Msg: UINT, wParam: usize, lParam: LPARAM) -> isize;
+}
+
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmGetWindowAttribute(
+        hwnd: HWND,
+        dwAttribute: DWORD,
+        pvAttribute: *mut std::ffi::c_void,
+        cbAttribute: DWORD,
+    ) -> i32;
 }
 
 pub(super) fn build_overlay_html(lang: &str, theme: &str) -> String {
@@ -316,6 +329,86 @@ fn select_desktop_zorder_target(
     }
 }
 
+/// Each entry in `below_entries` is `(is_desktop, is_normal_visible)`.
+fn is_layer_order_already_valid(
+    desktop_seen_above: bool,
+    below_entries: &[(bool, bool)],
+) -> bool {
+    if desktop_seen_above {
+        return false;
+    }
+    for &(is_desktop, is_normal_visible) in below_entries {
+        if is_desktop {
+            break;
+        }
+        if is_normal_visible {
+            return false;
+        }
+    }
+    true
+}
+
+unsafe fn is_window_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked: DWORD = 0;
+    let hr = DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED,
+        (&mut cloaked as *mut DWORD) as *mut std::ffi::c_void,
+        std::mem::size_of::<DWORD>() as DWORD,
+    );
+    hr == 0 && cloaked != 0
+}
+
+unsafe fn is_normal_visible_window(hwnd: HWND) -> bool {
+    if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+        return false;
+    }
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & (WS_EX_TOPMOST | WS_EX_TRANSPARENT)) != 0 {
+        return false;
+    }
+    if (ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_NOACTIVATE) != 0 {
+        return false;
+    }
+    if is_window_cloaked(hwnd) {
+        return false;
+    }
+    match get_window_rect_tuple(hwnd) {
+        Some((l, t, r, b)) => (r - l) > 1 && (b - t) > 1,
+        None => false,
+    }
+}
+
+unsafe fn is_already_at_desktop_layer(hwnd: HWND, desktop: HWND) -> bool {
+    let mut desktop_seen_above = false;
+    let mut cur = GetWindow(hwnd, GW_HWNDPREV);
+    let mut steps = 0usize;
+    while !cur.is_null() && steps < 512 {
+        steps += 1;
+        if cur == desktop {
+            desktop_seen_above = true;
+            break;
+        }
+        cur = GetWindow(cur, GW_HWNDPREV);
+    }
+
+    let mut below_entries = Vec::new();
+    let mut cur_below = GetWindow(hwnd, GW_HWNDNEXT);
+    let mut below_steps = 0usize;
+    while !cur_below.is_null() && below_steps < 512 {
+        below_steps += 1;
+        let is_desktop = cur_below == desktop;
+        let is_normal = !is_desktop && is_normal_visible_window(cur_below);
+        below_entries.push((is_desktop, is_normal));
+        if is_desktop || is_normal {
+            break;
+        }
+        cur_below = GetWindow(cur_below, GW_HWNDNEXT);
+    }
+
+    is_layer_order_already_valid(desktop_seen_above, &below_entries)
+}
+
 fn place_above_desktop(hwnd: HWND) {
     if hwnd.is_null() {
         return;
@@ -329,6 +422,10 @@ fn place_above_desktop(hwnd: HWND) {
         let Some(desktop) = find_desktop_host_hwnd() else {
             return;
         };
+
+        if is_already_at_desktop_layer(hwnd, desktop) {
+            return;
+        }
 
         let immediate_prev = GetWindow(desktop, GW_HWNDPREV);
         if !immediate_prev.is_null() && immediate_prev == hwnd {
@@ -630,6 +727,8 @@ pub(super) struct DesktopOverlay {
     pub(super) dragging: bool,
     last_logical_size: (f64, f64),
     saved_placement: Option<OverlayPlacement>,
+    last_applied_json: String,
+    last_max_grid_height: u32,
 }
 
 impl DesktopOverlay {
@@ -716,10 +815,17 @@ impl DesktopOverlay {
             dragging: false,
             last_logical_size: (w, h),
             saved_placement,
+            last_applied_json: String::new(),
+            last_max_grid_height: 0,
         })
     }
 
-    pub(super) fn apply_state(&self, json: &str) {
+    pub(super) fn apply_state(&mut self, json: &str) {
+        if self.last_applied_json == json {
+            return;
+        }
+        self.last_applied_json.clear();
+        self.last_applied_json.push_str(json);
         let _ = self
             .webview
             .evaluate_script(&format!("window.__applyOverlayState({});", json));
@@ -735,7 +841,7 @@ impl DesktopOverlay {
         }
     }
 
-    fn apply_resolved_position(&self) {
+    fn apply_resolved_position(&self) -> bool {
         let hwnd = self.window.hwnd() as HWND;
         let scale = self.window.scale_factor();
         let phys_w = (self.last_logical_size.0 * scale).round() as i32;
@@ -743,7 +849,13 @@ impl DesktopOverlay {
         let monitors = monitor_work_rects(Some(&self.window));
         let (nx, ny) =
             resolve_overlay_position(self.saved_placement, phys_w, phys_h, scale, &monitors);
+        if let Some((cur_x, cur_y, _, _)) = get_window_rect_tuple(hwnd) {
+            if cur_x == nx && cur_y == ny {
+                return false;
+            }
+        }
         set_window_pos_sync(hwnd, nx, ny);
+        true
     }
 
     pub(super) fn set_visible(&mut self, visible: bool) {
@@ -881,10 +993,12 @@ impl DesktopOverlay {
 
     /// Re-clamps size and position after a display resolution, work-area, or DPI change.
     /// Keeps `self.saved_placement` intact so reconnecting a previous monitor restores it.
-    pub(super) fn adapt_to_screen(&mut self) {
+    /// Returns `true` if size, position, or max grid height changed.
+    pub(super) fn adapt_to_screen(&mut self) -> bool {
         let hwnd = self.window.hwnd() as HWND;
         let scale = self.window.scale_factor();
         let monitors = monitor_work_rects(Some(&self.window));
+        let mut changed = false;
         if let Some(work) =
             current_monitor_work_rect(hwnd, &self.window).or_else(|| monitors.first().copied())
         {
@@ -895,12 +1009,21 @@ impl DesktopOverlay {
             {
                 self.last_logical_size = (w, h);
                 self.window.set_inner_size(LogicalSize::new(w, h));
+                changed = true;
+            }
+            let next_max_h = compute_max_grid_height(work, scale);
+            if next_max_h != self.last_max_grid_height {
+                self.last_max_grid_height = next_max_h;
+                changed = true;
             }
         }
-        self.apply_resolved_position();
+        if self.apply_resolved_position() {
+            changed = true;
+        }
         if self.visible {
             place_above_desktop(hwnd);
         }
+        changed
     }
 
     pub(super) fn ensure_desktop_layer(&mut self) {
@@ -1086,5 +1209,28 @@ mod tests {
             select_desktop_zorder_target(false, true, None),
             ZOrderTarget::Top
         );
+    }
+
+    #[test]
+    fn test_is_layer_order_already_valid() {
+        // Directly above desktop -> already valid, skip SetWindowPos.
+        assert!(is_layer_order_already_valid(false, &[(true, false)]));
+        // Only hidden/helper windows between overlay and desktop -> already valid.
+        assert!(is_layer_order_already_valid(
+            false,
+            &[(false, false), (true, false)]
+        ));
+        // Visible normal window below overlay before desktop -> must re-layer down.
+        assert!(!is_layer_order_already_valid(
+            false,
+            &[(false, true), (true, false)]
+        ));
+        // Desktop sits above overlay (e.g. after Win+D) -> must re-layer up.
+        assert!(!is_layer_order_already_valid(true, &[]));
+        // Visible window below desktop is ignored once desktop is reached.
+        assert!(is_layer_order_already_valid(
+            false,
+            &[(true, false), (false, true)]
+        ));
     }
 }
