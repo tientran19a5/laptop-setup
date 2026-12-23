@@ -16,7 +16,10 @@ pub use events::{
 pub use git::{
     query_git_identity_async, save_git_identity_async, validate_git_identity, GitIdentity,
 };
-pub use install::{apply_terminal_setup_async, install_app_async, sanitize_custom_dir};
+pub use install::{
+    apply_terminal_setup_async, install_app_async, run_elevated_repair_winrar_icons,
+    sanitize_custom_dir,
+};
 pub use uninstall::uninstall_app_async;
 pub use upgrades::{check_winget_upgrades_async, is_upgrade_newer};
 

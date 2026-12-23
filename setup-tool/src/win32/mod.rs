@@ -15,15 +15,14 @@ pub use ffi::{
     MB_OKCANCEL, REG_SZ, UINT,
 };
 pub use registry::{
-    broadcast_font_change, clean_stale_steam_hkcu_path, enumerate_uninstall_entries,
-    is_webview2_installed, reg_read_string, reg_read_uninstall_entry, register_user_font,
-    UninstallEntry,
+    apply_winrar_default_icon_repairs, broadcast_font_change, clean_stale_steam_hkcu_path,
+    enumerate_uninstall_entries, find_stale_winrar_default_icons, is_webview2_installed,
+    reg_read_string, reg_read_uninstall_entry, register_user_font, UninstallEntry,
 };
 pub use shell::{
     ask_install_webview2, browse_for_folder, copy_to_clipboard, create_shell_shortcut,
     get_special_folder_path, launch_executable_with_args, open_folder_in_explorer,
-    run_elevated_and_wait,
-    run_elevated_and_wait_visible, ElevatedRunError,
+    run_elevated_and_wait, run_elevated_and_wait_visible, ElevatedRunError,
 };
 pub use version::{enumerate_appx_packages, read_exe_file_version, AppxPackageEntry};
 

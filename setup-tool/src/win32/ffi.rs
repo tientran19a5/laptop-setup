@@ -243,6 +243,12 @@ extern "system" {
         nShowCmd: i32,
     ) -> HINSTANCE;
     pub fn ShellExecuteExW(pExecInfo: *mut SHELLEXECUTEINFOW) -> BOOL;
+    pub fn SHChangeNotify(
+        wEventId: i32,
+        uFlags: UINT,
+        dwItem1: *const c_void,
+        dwItem2: *const c_void,
+    );
 }
 
 #[link(name = "version")]

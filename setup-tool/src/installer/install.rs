@@ -1,4 +1,6 @@
-use super::desktop_shortcuts::{cleanup_new_desktop_shortcuts, DesktopShortcutSnapshot};
+use super::desktop_shortcuts::{
+    cleanup_new_desktop_shortcuts, quote_windows_arg, DesktopShortcutSnapshot,
+};
 use super::download::{clean_progress_line, download_file_with_progress, resolve_github_latest_url};
 use super::events::{spawn_os_worker, BusyGuard, EventBus, TempDirGuard, WorkerEvent};
 use super::fnm::{finalize_fnm_post_install, install_node_with_fnm};
@@ -293,6 +295,77 @@ pub fn apply_terminal_setup_async(
     });
 }
 
+pub fn run_elevated_repair_winrar_icons(exe_path: &Path) -> i32 {
+    let is_winrar_exe = exe_path.is_file()
+        && exe_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("winrar.exe"));
+    if !is_winrar_exe {
+        return 2;
+    }
+    match crate::win32::apply_winrar_default_icon_repairs(exe_path) {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}
+
+fn finalize_winrar_post_install(spec: &AppSpec, verified: &DetectionStatus, bus: &EventBus) {
+    if spec.id != "winrar" {
+        return;
+    }
+    let DetectionStatus::Installed { ref exe_path, .. } = verified else {
+        return;
+    };
+    let exe = Path::new(exe_path);
+    if !exe.is_file() {
+        return;
+    }
+    match crate::win32::apply_winrar_default_icon_repairs(exe) {
+        Ok(0) => {}
+        Ok(n) => {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "✔ [WinRAR] Đã cập nhật lại {} khóa icon tệp nén về thư mục mới.",
+                "✔ [WinRAR] Repaired {} stale archive file icon association(s).",
+                n
+            )));
+        }
+        Err(5) => {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "ℹ [WinRAR] Đang yêu cầu quyền Quản trị viên (UAC) để sửa khóa icon tệp nén cũ...",
+                "ℹ [WinRAR] Requesting Administrator permission (UAC) to repair stale archive icon keys..."
+            )));
+            if let Ok(cur_exe) = std::env::current_exe() {
+                let params = format!("--repair-winrar-icons {}", quote_windows_arg(exe_path));
+                let _ = crate::win32::run_elevated_and_wait(
+                    &cur_exe.to_string_lossy(),
+                    &params,
+                    None,
+                    30_000,
+                );
+            }
+            if crate::win32::find_stale_winrar_default_icons(exe).is_empty() {
+                bus.push(WorkerEvent::Log(crate::tr!(
+                    "✔ [WinRAR] Đã cập nhật lại icon tệp nén về thư mục mới.",
+                    "✔ [WinRAR] Repaired stale archive file icon associations."
+                )));
+            } else {
+                bus.push(WorkerEvent::Log(crate::tr!(
+                    "⚠ [WinRAR] Chưa cập nhật được khóa icon cũ (có thể mở WinRAR → Settings → Integration → OK).",
+                    "⚠ [WinRAR] Could not repair stale icon keys (open WinRAR → Settings → Integration → OK)."
+                )));
+            }
+        }
+        Err(code) => {
+            bus.push(WorkerEvent::Log(crate::tr!(
+                "⚠ [WinRAR] Chưa sửa được khóa icon tệp nén (mã {}).",
+                "⚠ [WinRAR] Could not repair archive file icon keys (code {}).",
+                code
+            )));
+        }
+    }
+}
+
 fn finalize_terminal_post_install(
     spec: &AppSpec,
     verified: &DetectionStatus,
@@ -540,6 +613,7 @@ pub fn install_app_async(
                     finalize_git_post_install(spec, &verified, &git_cfg, &bus);
                     finalize_fnm_post_install(spec, &verified, &bus);
                     finalize_terminal_post_install(spec, &verified, &terminal_dir_cfg, &bus);
+                    finalize_winrar_post_install(spec, &verified, &bus);
                     bus.push(WorkerEvent::InstallFinished {
                         app_id: spec.id.to_string(),
                         status: verified,
@@ -778,6 +852,7 @@ pub fn install_app_async(
                     finalize_git_post_install(spec, &verified, &git_cfg, &bus);
                     finalize_fnm_post_install(spec, &verified, &bus);
                     finalize_terminal_post_install(spec, &verified, &terminal_dir_cfg, &bus);
+                    finalize_winrar_post_install(spec, &verified, &bus);
                     bus.push(WorkerEvent::InstallFinished {
                         app_id: spec.id.to_string(),
                         status: verified,

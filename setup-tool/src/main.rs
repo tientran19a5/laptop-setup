@@ -82,6 +82,14 @@ fn main() {
         std::process::exit(code);
     }
 
+    if args.get(1).map(String::as_str) == Some("--repair-winrar-icons") {
+        let code = match args.get(2) {
+            Some(exe) => installer::run_elevated_repair_winrar_icons(std::path::Path::new(exe)),
+            None => 2,
+        };
+        std::process::exit(code);
+    }
+
     updater::cleanup_old_binary_async();
 
     if std::env::args().any(|a| a == "--check") {

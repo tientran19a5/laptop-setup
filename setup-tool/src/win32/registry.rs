@@ -397,3 +397,144 @@ pub fn is_webview2_installed() -> bool {
     }
     false
 }
+
+const WINRAR_PROGIDS: &[&str] = &["WinRAR", "WinRAR.ZIP", "WinRAR.REV"];
+
+fn parse_default_icon_value(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (path_part, suffix) = match trimmed.rsplit_once(',') {
+        Some((left, right)) if right.trim().parse::<i32>().is_ok() => {
+            (left, format!(",{}", right.trim()))
+        }
+        _ => (trimmed, String::new()),
+    };
+    let clean_path = path_part.trim().trim_matches('"').trim();
+    if clean_path.is_empty() {
+        return None;
+    }
+    Some((clean_path.to_string(), suffix))
+}
+
+/// Computes a repaired `DefaultIcon` value when an existing WinRAR ProgID icon still points
+/// to a deleted `WinRAR.exe` path. Leaves valid paths and custom `.ico`/`.dll` themes untouched.
+pub fn compute_repaired_winrar_default_icon(
+    current_val: &str,
+    new_exe_path: &std::path::Path,
+) -> Option<String> {
+    let (old_path, index_suffix) = parse_default_icon_value(current_val)?;
+    let is_winrar_exe = std::path::Path::new(&old_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("winrar.exe"));
+    if !is_winrar_exe || std::path::Path::new(&old_path).is_file() {
+        return None;
+    }
+    let replacement = format!("{}{}", new_exe_path.display(), index_suffix);
+    if replacement.eq_ignore_ascii_case(current_val.trim()) {
+        None
+    } else {
+        Some(replacement)
+    }
+}
+
+pub fn find_stale_winrar_default_icons(new_exe: &std::path::Path) -> Vec<(String, String)> {
+    let mut repairs = Vec::new();
+    for progid in WINRAR_PROGIDS {
+        let subkey = format!(r"Software\Classes\{}\DefaultIcon", progid);
+        if let Some(current_val) = reg_read_string(HKEY_LOCAL_MACHINE, &subkey, "") {
+            if let Some(new_val) = compute_repaired_winrar_default_icon(&current_val, new_exe) {
+                repairs.push((subkey, new_val));
+            }
+        }
+    }
+    repairs
+}
+
+pub fn apply_winrar_default_icon_repairs(new_exe: &std::path::Path) -> Result<usize, i32> {
+    let stale = find_stale_winrar_default_icons(new_exe);
+    if stale.is_empty() {
+        return Ok(0);
+    }
+
+    let default_name = to_wide("");
+    let mut updated = 0usize;
+    for (subkey, new_val) in stale {
+        let subkey_w = to_wide(&subkey);
+        let mut hkey: HKEY = 0;
+        let open_status = unsafe {
+            RegOpenKeyExW(
+                HKEY_LOCAL_MACHINE,
+                subkey_w.as_ptr(),
+                0,
+                KEY_SET_VALUE | KEY_WOW64_64KEY,
+                &mut hkey,
+            )
+        };
+        if open_status != 0 {
+            return Err(open_status);
+        }
+
+        let data_w = to_wide(&new_val);
+        let data_bytes = (data_w.len() * std::mem::size_of::<u16>()) as DWORD;
+        let write_status = unsafe {
+            RegSetValueExW(
+                hkey,
+                default_name.as_ptr(),
+                0,
+                REG_SZ,
+                data_w.as_ptr() as *const u8,
+                data_bytes,
+            )
+        };
+        unsafe {
+            RegCloseKey(hkey);
+        }
+        if write_status != 0 {
+            return Err(write_status);
+        }
+        updated += 1;
+    }
+
+    super::shell::notify_shell_associations_changed();
+    Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn test_compute_repaired_winrar_default_icon_handles_stale_valid_and_custom_icons() {
+        let new_exe = Path::new(r"C:\Installers\WinRAR\WinRAR.exe");
+        assert_eq!(
+            compute_repaired_winrar_default_icon(
+                r"C:\Resources\Applications\WinRAR\WinRAR.exe,0",
+                new_exe
+            ),
+            Some(r"C:\Installers\WinRAR\WinRAR.exe,0".to_string())
+        );
+        assert_eq!(
+            compute_repaired_winrar_default_icon(r#""C:\Old\WinRAR\WinRAR.exe",1"#, new_exe),
+            Some(r"C:\Installers\WinRAR\WinRAR.exe,1".to_string())
+        );
+        assert_eq!(
+            compute_repaired_winrar_default_icon(r"C:\Themes\custom.ico,0", new_exe),
+            None
+        );
+
+        let temp_dir = std::env::temp_dir().join(format!("laptop-setup-winrar-ico-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let existing_exe = temp_dir.join("WinRAR.exe");
+        std::fs::write(&existing_exe, b"MZ").unwrap();
+        assert_eq!(
+            compute_repaired_winrar_default_icon(&format!("{},0", existing_exe.display()), new_exe),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+}

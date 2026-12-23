@@ -142,6 +142,15 @@ pub fn open_folder_in_explorer(path: &str) {
     }
 }
 
+/// Notifies Windows Explorer that file-type associations or icons have changed.
+pub fn notify_shell_associations_changed() {
+    const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    const SHCNF_IDLIST: UINT = 0x0000;
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, null(), null());
+    }
+}
+
 /// Launches an executable, URL, or App Execution Alias (e.g. `wt.exe`, `pwsh.exe`) via `ShellExecuteW`.
 pub fn launch_executable_with_args(
     target: &str,
