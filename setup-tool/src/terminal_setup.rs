@@ -12,7 +12,7 @@ use std::process::Command;
 
 pub const PWSH_PROFILE_GUID: &str = "{574e775e-4f2a-5b96-ac1e-a2962a402336}";
 pub const TARGET_COLOR_SCHEME: &str = "VSCode Dark Modern";
-pub const TARGET_FONT_FACE: &str = "MonaspiceNe Nerd Font";
+pub const TARGET_FONT_FACE: &str = "GoogleSansCode Nerd Font";
 pub const DEFAULT_DEV_DIR: &str = r"%USERPROFILE%\dev";
 pub const DEFAULT_FONT_SIZE: u16 = 12;
 pub const DEFAULT_LINE_HEIGHT: &str = "1.25";
@@ -21,9 +21,9 @@ const FNM_PROFILE_MARKER: &str = "# fnm - Node.js version manager";
 const FNM_PROFILE_COMMAND: &str =
     "fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression";
 
-const MONASPACE_NERD_FONT_URLS: &[&str] = &[
-    "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Monaspace.tar.xz",
-    "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/Monaspace.tar.xz",
+const GOOGLE_SANS_CODE_NERD_FONT_URLS: &[&str] = &[
+    "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/GoogleSansCode.zip",
+    "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/GoogleSansCode.zip",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -175,14 +175,14 @@ fn user_fonts_dir() -> PathBuf {
         .join("Fonts")
 }
 
-pub fn has_monaspace_nerd_font() -> bool {
+pub fn has_google_sans_code_nerd_font() -> bool {
     let dirs = [user_fonts_dir(), PathBuf::from(r"C:\Windows\Fonts")];
     for dir in dirs {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if name.starts_with("monaspicenenerdfont-")
-                    && (name.ends_with(".otf") || name.ends_with(".ttf"))
+                if name.starts_with("googlesanscodenerdfont-")
+                    && (name.ends_with(".ttf") || name.ends_with(".otf"))
                 {
                     return true;
                 }
@@ -423,7 +423,7 @@ fn inspect_wt_settings(settings_path: &Path) -> (bool, Option<String>, Option<u1
 }
 
 pub fn detect_terminal_setup(fallback_dir: Option<&str>) -> TerminalSetupStatus {
-    let font_installed = has_monaspace_nerd_font();
+    let font_installed = has_google_sans_code_nerd_font();
     let starship_profile_configured = check_pwsh_profile_has_starship(&resolve_pwsh_profile_path());
     let (wt_profile_configured, wt_start, live_size, live_lh) =
         inspect_wt_settings(&resolve_wt_settings_path());
@@ -726,24 +726,24 @@ pub fn remove_pwsh_fnm_profile(profile_path: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-fn is_valid_xz_header(len: u64, head: &[u8]) -> bool {
-    len >= 1_000_000 && head.starts_with(&[0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00])
+fn is_valid_zip_header(len: u64, head: &[u8]) -> bool {
+    len >= 1_000_000 && head.starts_with(b"PK\x03\x04")
 }
 
-fn is_valid_xz_file(path: &Path) -> bool {
+fn is_valid_zip_file(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
     let Ok(mut f) = fs::File::open(path) else {
         return false;
     };
-    let mut head = [0u8; 6];
-    f.read_exact(&mut head).is_ok() && is_valid_xz_header(meta.len(), &head)
+    let mut head = [0u8; 4];
+    f.read_exact(&mut head).is_ok() && is_valid_zip_header(meta.len(), &head)
 }
 
 fn format_font_registry_title(file_stem: &str, ext: &str) -> String {
     let style = file_stem
-        .strip_prefix("MonaspiceNeNerdFont-")
+        .strip_prefix("GoogleSansCodeNerdFont-")
         .unwrap_or(file_stem);
     let style = style
         .strip_suffix("Italic")
@@ -755,30 +755,30 @@ fn format_font_registry_title(file_stem: &str, ext: &str) -> String {
     } else {
         "TrueType"
     };
-    format!("MonaspiceNe Nerd Font {} ({})", style, kind)
+    format!("GoogleSansCode Nerd Font {} ({})", style, kind)
 }
 
-pub fn ensure_monaspace_nerd_font_installed(bus: &EventBus) -> Result<bool, String> {
-    if has_monaspace_nerd_font() {
+pub fn ensure_google_sans_code_nerd_font_installed(bus: &EventBus) -> Result<bool, String> {
+    if has_google_sans_code_nerd_font() {
         return Ok(false);
     }
 
     bus.push(WorkerEvent::Log(crate::tr!(
-        "▶ Đang tải font Monaspace Nerd Font...",
-        "▶ Downloading Monaspace Nerd Font..."
+        "▶ Đang tải font GoogleSansCode Nerd Font...",
+        "▶ Downloading GoogleSansCode Nerd Font..."
     )));
 
     let stage = std::env::temp_dir().join(format!("laptop-setup-font-{}", std::process::id()));
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
-    let archive_path = stage.join("Monaspace.tar.xz");
+    let zip_path = stage.join("GoogleSansCode.zip");
     let extract_dir = stage.join("extracted");
     fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
 
     let mut downloaded = false;
-    let archive_str = archive_path.to_string_lossy().to_string();
-    for url in MONASPACE_NERD_FONT_URLS {
-        let _ = fs::remove_file(&archive_path);
+    let zip_str = zip_path.to_string_lossy().to_string();
+    for url in GOOGLE_SANS_CODE_NERD_FONT_URLS {
+        let _ = fs::remove_file(&zip_path);
         let ok = Command::new("curl.exe")
             .args([
                 "-sL",
@@ -789,18 +789,18 @@ pub fn ensure_monaspace_nerd_font_installed(bus: &EventBus) -> Result<bool, Stri
                 "--connect-timeout",
                 "15",
                 "--max-time",
-                "120",
+                "180",
                 "-H",
                 "User-Agent: laptop-setup",
                 "-o",
-                &archive_str,
+                &zip_str,
                 url,
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
-        if ok && is_valid_xz_file(&archive_path) {
+        if ok && is_valid_zip_file(&zip_path) {
             downloaded = true;
             break;
         }
@@ -809,15 +809,15 @@ pub fn ensure_monaspace_nerd_font_installed(bus: &EventBus) -> Result<bool, Stri
     if !downloaded {
         let _ = fs::remove_dir_all(&stage);
         return Err(crate::tr!(
-            "Không tải được font Monaspace Nerd Font (kiểm tra kết nối mạng).",
-            "Could not download Monaspace Nerd Font (check network connection)."
+            "Không tải được font GoogleSansCode Nerd Font (kiểm tra kết nối mạng).",
+            "Could not download GoogleSansCode Nerd Font (check network connection)."
         ));
     }
 
     let extract_ok = Command::new("tar.exe")
         .args([
             "-xf",
-            &archive_str,
+            &zip_str,
             "-C",
             &extract_dir.to_string_lossy(),
         ])
@@ -829,8 +829,8 @@ pub fn ensure_monaspace_nerd_font_installed(bus: &EventBus) -> Result<bool, Stri
     if !extract_ok {
         let _ = fs::remove_dir_all(&stage);
         return Err(crate::tr!(
-            "Không giải nén được tệp Monaspace.tar.xz.",
-            "Failed to extract Monaspace.tar.xz."
+            "Không giải nén được tệp GoogleSansCode.zip.",
+            "Failed to extract GoogleSansCode.zip."
         ));
     }
 
@@ -851,8 +851,8 @@ pub fn ensure_monaspace_nerd_font_installed(bus: &EventBus) -> Result<bool, Stri
             }
             let name = entry.file_name().to_string_lossy().to_string();
             let lower = name.to_ascii_lowercase();
-            if !lower.starts_with("monaspicenenerdfont-")
-                || !(lower.ends_with(".otf") || lower.ends_with(".ttf"))
+            if !lower.starts_with("googlesanscodenerdfont-")
+                || !(lower.ends_with(".ttf") || lower.ends_with(".otf"))
             {
                 continue;
             }
@@ -862,7 +862,7 @@ pub fn ensure_monaspace_nerd_font_installed(bus: &EventBus) -> Result<bool, Stri
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or(&name);
-                let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("otf");
+                let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("ttf");
                 let title = format_font_registry_title(stem, ext);
                 register_user_font(&title, &target_file.to_string_lossy());
                 installed_count += 1;
@@ -873,15 +873,15 @@ pub fn ensure_monaspace_nerd_font_installed(bus: &EventBus) -> Result<bool, Stri
     let _ = fs::remove_dir_all(&stage);
     if installed_count == 0 {
         return Err(crate::tr!(
-            "Không tìm thấy tệp Monaspace Nerd Font hợp lệ trong gói Monaspace.tar.xz.",
-            "No valid Monaspace Nerd Font files found inside Monaspace.tar.xz."
+            "Không tìm thấy tệp GoogleSansCode Nerd Font hợp lệ trong gói GoogleSansCode.zip.",
+            "No valid GoogleSansCode Nerd Font files found inside GoogleSansCode.zip."
         ));
     }
 
     broadcast_font_change();
     bus.push(WorkerEvent::Log(crate::tr!(
-        "✔ Đã cài đặt {} tệp font Monaspace Nerd Font.",
-        "✔ Installed {} Monaspace Nerd Font files.",
+        "✔ Đã cài đặt {} tệp font GoogleSansCode Nerd Font.",
+        "✔ Installed {} GoogleSansCode Nerd Font files.",
         installed_count
     )));
     Ok(true)
@@ -904,7 +904,7 @@ pub fn apply_terminal_dev_setup(
         )
     })?;
 
-    let font_err = ensure_monaspace_nerd_font_installed(bus).err();
+    let font_err = ensure_google_sans_code_nerd_font_installed(bus).err();
 
     let profile_path = resolve_pwsh_profile_path();
     let profile_changed = ensure_pwsh_starship_profile(&profile_path)?;
@@ -942,8 +942,8 @@ pub fn apply_terminal_dev_setup(
     })?;
 
     bus.push(WorkerEvent::Log(crate::tr!(
-        "✔ Đã cấu hình Windows Terminal (PowerShell 7, VSCode Dark Modern, Monaspace Nerd Font {}pt / {}, thư mục {}).",
-        "✔ Configured Windows Terminal (PowerShell 7, VSCode Dark Modern, Monaspace Nerd Font {}pt / {}, folder {}).",
+        "✔ Đã cấu hình Windows Terminal (PowerShell 7, VSCode Dark Modern, GoogleSansCode Nerd Font {}pt / {}, thư mục {}).",
+        "✔ Configured Windows Terminal (PowerShell 7, VSCode Dark Modern, GoogleSansCode Nerd Font {}pt / {}, folder {}).",
         font_size,
         line_height,
         display_dir
@@ -1073,24 +1073,21 @@ mod tests {
     }
 
     #[test]
-    fn test_monaspace_nerd_font_registry_title_and_xz_header() {
+    fn test_google_sans_code_nerd_font_registry_title_and_zip_header() {
         assert_eq!(
-            format_font_registry_title("MonaspiceNeNerdFont-Regular", "otf"),
-            "MonaspiceNe Nerd Font Regular (OpenType)"
+            format_font_registry_title("GoogleSansCodeNerdFont-Regular", "ttf"),
+            "GoogleSansCode Nerd Font Regular (TrueType)"
         );
         assert_eq!(
-            format_font_registry_title("MonaspiceNeNerdFont-Italic", "otf"),
-            "MonaspiceNe Nerd Font Italic (OpenType)"
+            format_font_registry_title("GoogleSansCodeNerdFont-Italic", "ttf"),
+            "GoogleSansCode Nerd Font Italic (TrueType)"
         );
         assert_eq!(
-            format_font_registry_title("MonaspiceNeNerdFont-BoldItalic", "otf"),
-            "MonaspiceNe Nerd Font Bold Italic (OpenType)"
+            format_font_registry_title("GoogleSansCodeNerdFont-SemiBoldItalic", "ttf"),
+            "GoogleSansCode Nerd Font SemiBold Italic (TrueType)"
         );
-        assert!(is_valid_xz_header(
-            2_000_000,
-            &[0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]
-        ));
-        assert!(!is_valid_xz_header(500_000, &[0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]));
-        assert!(!is_valid_xz_header(2_000_000, b"PK\x03\x04\x00\x00"));
+        assert!(is_valid_zip_header(2_000_000, b"PK\x03\x04"));
+        assert!(!is_valid_zip_header(500_000, b"PK\x03\x04"));
+        assert!(!is_valid_zip_header(2_000_000, b"<!DO"));
     }
 }

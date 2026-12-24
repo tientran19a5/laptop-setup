@@ -35,7 +35,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 | **Node.js (fnm)** | `fnm` | fnm-managed runtime | Prompts for a major, full, or LTS version and runs `fnm install --use <version>` |
 | **fnm (Fast Node Manager)** | `Schniz.fnm` | WinGet-only portable | Installs the Node.js version manager, supports `.nvmrc` and `.node-version`, and configures the PowerShell profile |
 | **pnpm** | `pnpm.pnpm` | WinGet-only portable | Installs pnpm and detects standalone installs and Corepack shims |
-| **Windows Terminal** | `Microsoft.WindowsTerminal` | MSIX Bundle (`.msixbundle`) | PowerShell 7 default profile, `VSCode Dark Modern` theme, `Monaspace Nerd Font`, custom starting folder (`%USERPROFILE%\dev`) |
+| **Windows Terminal** | `Microsoft.WindowsTerminal` | MSIX Bundle (`.msixbundle`) | PowerShell 7 default profile, `VSCode Dark Modern` theme, `GoogleSansCode Nerd Font`, custom starting folder (`%USERPROFILE%\dev`) |
 | **PowerShell 7** | `Microsoft.PowerShell` | MSIX Bundle (`.msixbundle`) | Auto-adds Starship prompt initialization to `$PROFILE` (`Microsoft.PowerShell_profile.ps1`) |
 | **Starship** | `Starship.Starship` | WiX (`.msi`) | Custom `APPLICATIONFOLDER`, latest `starship-x86_64-pc-windows-msvc.msi` GitHub release fallback |
 | **Steam** | `Valve.Steam` | NSIS (`.exe`) | Custom `/S /D=<dir>`, official Steam CDN multi-mirror fallback |
