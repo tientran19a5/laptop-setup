@@ -478,6 +478,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_extract_github_asset_url_matches_obsidian_windows_exe() {
+        let sample = r#"{
+            "assets": [
+                {"browser_download_url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2-arm64.AppImage"},
+                {"browser_download_url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.AppImage"},
+                {"browser_download_url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.dmg"},
+                {"browser_download_url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.apk"},
+                {"browser_download_url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian-1.16.2.tar.gz"},
+                {"browser_download_url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.exe"}
+            ]
+        }"#;
+        assert_eq!(
+            extract_github_asset_url(sample, "obsidian-", ".exe"),
+            Some("https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.exe".to_string())
+        );
+    }
+
 
     #[test]
     fn test_validate_installer_bytes_checks_magic_headers() {

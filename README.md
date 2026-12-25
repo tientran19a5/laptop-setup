@@ -55,6 +55,7 @@ Download and run the installer on Windows 10/11 (x64) to choose your destination
 | **MuMuPlayer** | — | Official interactive EXE | Opens the official MuMuPlayer setup and requests UAC when needed |
 | **Foxit PDF Reader** | `Foxit.FoxitReader` | WinGet-only | Installs Foxit PDF Reader |
 | **WinRAR** | `RARLab.WinRAR` | WinGet (`--location`) | Custom install folder; installs WinRAR (trial software) |
+| **Obsidian** | `Obsidian.Obsidian` | NSIS (`.exe`) | Custom `/S /D=<dir>`, latest GitHub release fallback |
 
 
 ## CLI Usage

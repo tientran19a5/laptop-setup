@@ -933,6 +933,58 @@ mod tests {
     }
 
     #[test]
+    fn test_obsidian_detects_registry_and_install_dir() {
+        let spec = crate::catalog::APPS
+            .iter()
+            .find(|spec| spec.id == "obsidian")
+            .expect("Obsidian must exist in the catalog");
+        assert!(spec
+            .standard_dirs
+            .iter()
+            .any(|dir| dir.eq_ignore_ascii_case(r"%LOCALAPPDATA%\Programs\obsidian")));
+        assert!(spec
+            .uninstall_reg_subkeys
+            .contains(&r"Software\Microsoft\Windows\CurrentVersion\Uninstall\bd400747-f0c1-5638-a859-982036102edf"));
+
+        let tmp = std::env::temp_dir().join(format!(
+            "laptop-setup-obsidian-detect-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join("Obsidian.exe"), b"MZ").unwrap();
+
+        let display_icon = format!("{},0", tmp.join("Obsidian.exe").display());
+        let registry_entry = crate::win32::UninstallEntry {
+            subkey_name: "bd400747-f0c1-5638-a859-982036102edf".to_string(),
+            is_hklm: false,
+            display_name: "Obsidian 1.15.1".to_string(),
+            publisher: Some("Obsidian".to_string()),
+            display_version: Some("1.15.1".to_string()),
+            install_location: None,
+            display_icon: Some(display_icon),
+            uninstall_string: None,
+            quiet_uninstall_string: None,
+            windows_installer: false,
+        };
+        let registry_detected = detect_layer1b_entries(spec, &[registry_entry]);
+        assert!(matches!(
+            registry_detected,
+            Some(DetectionStatus::Installed { version, method, .. })
+                if version == "1.15.1" && method == "registry"
+        ));
+
+        let hint = tmp.to_string_lossy().to_string();
+        let detected = detect_layer2_dirs(spec, Some(&hint));
+        let _ = fs::remove_dir_all(&tmp);
+
+        assert!(
+            detected.is_some(),
+            "Obsidian.exe in an install directory should count as installed"
+        );
+    }
+
+    #[test]
     fn test_parse_cli_version_line() {
         assert_eq!(parse_cli_version_line("1.151.0\r\n"), Some("1.151.0".to_string()));
         assert_eq!(

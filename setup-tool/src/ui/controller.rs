@@ -1304,6 +1304,9 @@ mod tests {
         assert!(json.contains("\"app_id\":\"antigravity\""));
         assert!(json.contains("\"name\":\"Antigravity App\""));
         assert!(json.contains("\"winget_id\":\"Google.Antigravity\""));
+        assert!(json.contains("\"app_id\":\"obsidian\""));
+        assert!(json.contains("\"name\":\"Obsidian\""));
+        assert!(json.contains("\"winget_id\":\"Obsidian.Obsidian\""));
         // Verify non-busy items can be queued when status is NotInstalled
         ctrl.items[0].status = DetectionStatus::NotInstalled;
         ctrl.items[1].status = DetectionStatus::NotInstalled;
@@ -1648,7 +1651,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing app_id {id}"))
         };
 
-        for id in ["winrar", "qbittorrent", "telegram", "crystaldiskinfo", "vlc"] {
+        for id in ["winrar", "qbittorrent", "telegram", "crystaldiskinfo", "vlc", "obsidian"] {
             assert!(is_supported(id), "expected custom_dir_supported=true for {id}");
         }
         for id in [
